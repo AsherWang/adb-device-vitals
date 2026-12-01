@@ -75,6 +75,7 @@ internal static class RenderSmokeTest
             if (_args.Length > 8) RenderSettingsDevices(_args[8]);
             // 设备编辑弹窗：验证运营商/卡槽/优先级字段渲染。
             if (_args.Length > 9) RenderDeviceEditor(_args[9]);
+            if (_args.Length > 10) RenderAnomalies(_args[10]);
             _result = 0;
         }
         catch (Exception ex)
@@ -95,13 +96,8 @@ internal static class RenderSmokeTest
 
         MethodInfo update = typeof(MainWindow).GetMethod("UpdateUi", BindingFlags.Instance | BindingFlags.NonPublic);
         if (update == null) throw new MissingMethodException("MainWindow.UpdateUi");
-        for (int i = 0; i < 12; i++)
-        {
-            sample.Timestamp = DateTime.Now.AddSeconds(i);
-            sample.BatteryTemperatureC = 32.0 + i * 0.4;
-            sample.RsrpDbm = -96 + i;
-            update.Invoke(window, new object[] { sample });
-        }
+        update.Invoke(window, new object[] { sample });
+        if (NamedElement(window, "Chart") != null) throw new InvalidOperationException("History chart still on home page.");
 
         MethodInfo applyHotspot = typeof(MainWindow).GetMethod("ApplyPcHotspotSnapshot", BindingFlags.Instance | BindingFlags.NonPublic);
         if (applyHotspot != null)
@@ -333,6 +329,35 @@ internal static class RenderSmokeTest
         Save(window, path);
     }
 
+    private static void RenderAnomalies(string path)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "vitals-log-ui-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            Type logType = typeof(SettingsWindow).Assembly.GetType("AdbDeviceVitals.Services.AnomalyLog", true);
+            object log = Activator.CreateInstance(logType, flags, null, new object[] { directory }, null);
+            var window = Prepare((SettingsWindow)Activator.CreateInstance(typeof(SettingsWindow), flags, null,
+                new object[] { null, (Func<Task>)(() => Task.CompletedTask), log }, null));
+            var nav = (System.Windows.Controls.RadioButton)NamedElement(window, "NavAnomalies");
+            nav.IsChecked = true;
+            nav.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            var list = (System.Windows.Controls.ListBox)NamedElement(window, "AnomalyList");
+            if (!list.IsVisible || list.HasItems) throw new InvalidOperationException("Expected empty anomaly log.");
+            var now = DateTimeOffset.UtcNow;
+            var sample = BuildSample();
+            sample.BatteryTemperatureC = 46.2;
+            sample.RsrpDbm = -112;
+            sample.SinrDb = 3;
+            sample.ThermalStatus = 0;
+            logType.GetMethod("Observe", flags).Invoke(log, new object[] { sample, now });
+            if (list.Items.Count != 2) throw new InvalidOperationException("New anomalies should appear in the open tab.");
+            Save(window, path);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
     private static void RenderSettingsDevices(string path)
     {
         SettingsWindow window = Prepare(new SettingsWindow(null, delegate { return Task.CompletedTask; }));
@@ -383,6 +408,8 @@ internal static class RenderSmokeTest
         System.Windows.Controls.ComboBox box = NamedElement(window, "CarrierBox") as System.Windows.Controls.ComboBox;
         if (box == null || box.Items.Count != 3)
             throw new InvalidOperationException("Device editor carrier combo should have 3 choices.");
+        if ((NamedElement(window, "ThresholdBox") as System.Windows.Controls.TextBox)?.Text != "5")
+            throw new InvalidOperationException("New devices should default to a 5 G sharing threshold.");
         var metered = NamedElement(window, "MeteredUsbSwitch") as System.Windows.Controls.Primitives.ToggleButton;
         if (metered?.IsChecked != true)
             throw new InvalidOperationException("New devices should enable metered USB sharing by default.");

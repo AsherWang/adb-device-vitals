@@ -20,7 +20,7 @@ namespace AdbDeviceVitals
     ///   响应 data 字段是明文，值自带单位字符串（如 "138.85GB"）。
     ///
     /// 与广电共用 BroadnetTraffic / BroadnetPackage 数据类和登录窗口 BroadnetLoginWindow
-    /// （接口名匹配列表由本服务替换）。账号密码 / 验证码全程人工，程序不代填。
+    /// （接口名匹配列表由本服务替换）。登录由用户在网页中完成。
     /// </summary>
     internal sealed class TelecomSessionService : ICarrierTrafficService
     {
@@ -44,7 +44,7 @@ namespace AdbDeviceVitals
   // 明确未登录才算可判定过期；首页账户区尚未渲染完时不算，避免误判。
   var onLoginPage = /login|passport|signin|sso/i.test(url) || anonymousHome ? 1 : 0;
   // 诊断提示：区分风控 / 已登录 / 未登录首页 / 加载中 / 其它。
-  var pageKind = /验证码|安全验证|滑动|滑块|行为验证|访问受限|操作频繁|拒绝访问/.test(b) ? 'risk-control'
+  var pageKind = /安全验证|拖动滑块|图形验证码|行为验证|访问受限|操作频繁|拒绝访问/.test(b) ? 'risk-control'
     : logged ? 'logged-in'
     : anonymousHome ? 'anonymous-home'
     : b.length < 40 ? 'blank-or-loading'
@@ -53,6 +53,7 @@ namespace AdbDeviceVitals
 })()";
 
         private const string DumpScript = @"(function(){
+  if(location.origin!=='https://www.189.cn') return '';
   var o={s:{},l:{}};
   try { for (var i=0;i<sessionStorage.length;i++){ var k=sessionStorage.key(i); if(k) o.s[k]=sessionStorage.getItem(k); } }
   catch(e){}
@@ -152,7 +153,7 @@ namespace AdbDeviceVitals
                     await _window.InitializeAsync(_userDataFolder);
                     WriteTrace("webview2 initialized");
                 }
-                else if (_silentWindowCreated && !_window.IsVisible)
+                else if (!_window.IsVisible)
                 {
                     _window.Opacity = 1;
                     _window.Left = (SystemParameters.PrimaryScreenWidth - _window.Width) / 2;
@@ -209,10 +210,7 @@ namespace AdbDeviceVitals
                     SetStatus("请在窗口中登录 189.cn");
                 }
 
-                TaskCompletionSource<bool> completion = new TaskCompletionSource<bool>();
-                lock (_gate) { _loginCompletion = completion; _waiting = true; }
-                _pollTimer.Start();
-                return await completion.Task;
+                return await WaitForManualAsync();
             }
             catch (Exception ex)
             {
@@ -229,9 +227,19 @@ namespace AdbDeviceVitals
             BroadnetLoginWindow window = new BroadnetLoginWindow();
             window.ApiKeyPatterns = ApiPatterns;
             window.TraceHook = delegate(string msg) { WriteTrace(msg); };
+            window.UseTelecomTitle();
             window.UserClosed += delegate { FinishWait(false, "已取消登录"); };
-            window.LoginConfirmed += delegate { _ = DetectOnceAsync(true); };
+            window.LoginConfirmed += delegate { if (_waiting) _ = DetectOnceAsync(true); };
             return window;
+        }
+
+        private Task<bool> WaitForManualAsync()
+        {
+            if (_window == null || !_window.IsVisible) return Task.FromResult(false);
+            var completion = new TaskCompletionSource<bool>();
+            lock (_gate) { _loginCompletion = completion; _waiting = true; }
+            _pollTimer.Start();
+            return completion.Task;
         }
 
         public async Task<bool> EnsureLoggedInSerializedAsync()
@@ -482,9 +490,9 @@ namespace AdbDeviceVitals
                             if (item.TryGetProperty("remain", out packages)) pkg.Remain = packages.GetString() ?? string.Empty;
                             if (item.TryGetProperty("total", out packages)) pkg.Total = packages.GetString() ?? string.Empty;
                             if (item.TryGetProperty("unit", out packages)) pkg.Unit = packages.GetString() ?? string.Empty;
-                            double used = ParseG(pkg.Used), remain = ParseG(pkg.Remain), total = ParseG(pkg.Total);
+                            double used = ParseG(pkg.Used), total = ParseG(pkg.Total);
                             pkg.UsedKb = used * 1048576.0;
-                            pkg.RemainKb = remain * 1048576.0;
+                            pkg.RemainKb = BroadnetPackage.TryParseKb(pkg.Remain, pkg.Unit, out double remainKb) ? remainKb : double.NaN;
                             pkg.TotalKb = total * 1048576.0;
                             result.MonthlyUsedKb += pkg.UsedKb;
                             result.Packages.Add(pkg);
@@ -606,11 +614,10 @@ namespace AdbDeviceVitals
                 using (JsonDocument doc = JsonDocument.Parse(json))
                     if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
                 // 电信快照结构是 {s:{...},l:{...}}，分别注入 sessionStorage / localStorage。
-                string script = @"(function(){var d=" + json +
+                string script = @"(function(){if(location.origin!=='https://www.189.cn')return 0;var d=" + json +
                     @";try{if(d.s)for(var k in d.s)sessionStorage.setItem(k,d.s[k]);}catch(e){}" +
                     @"try{if(d.l)for(var k in d.l)localStorage.setItem(k,d.l[k]);}catch(e){}return 1;})()";
-                await _window.EvaluateAsync(script);
-                return true;
+                return await _window.EvaluateAsync(script) == "1";
             }
             catch { return false; }
         }

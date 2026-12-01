@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 using AdbDeviceVitals.Models;
 using AdbDeviceVitals.Parsing;
 using AdbDeviceVitals.Services;
@@ -17,17 +18,21 @@ internal static class ParserTests
         Telephony();
         DualSimSignal();
         Hotspot();
+        PcHotspotUpstreamTests();
         UsbTethering();
         NetworkStats();
         DeviceSelectionTests();
         SettingsFileTests();
         ManagedDeviceTests();
+        TetherQuotaTests();
         AutoScreenOffTests();
         SmsParserTests();
         SmsEnhancements();
         UsbTetherWatchdogTests();
+        UsbInternetTests().GetAwaiter().GetResult();
         Updates();
         LogRobustness();
+        AnomalyLogTests();
         BroadnetUsageTests();
         CarrierMappingTests();
         TelecomTrafficTests();
@@ -98,6 +103,28 @@ internal static class ParserTests
         Equal(2, value.SignalLevel, "data card signal level");
         Equal("NR", value.NetworkType, "data card network type");
         Equal(1, value.SignalPhoneId, "signal source phoneId");
+    }
+
+    private static void PcHotspotUpstreamTests()
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var on = PcHotspotSnapshot.Available(PcHotspotState.On, "", 1, 8, "USB");
+        on.TargetAdapter = second;
+        on.PublicAdapter = first;
+        Equal(HotspotAction.Stop, on.NextAction(true), "two USB adapters: retire wrong active uplink");
+        on.PublicAdapter = null;
+        Equal(HotspotAction.Stop, on.NextAction(true), "unreadable ICS uplink cannot pass");
+        on.PublicAdapter = second;
+        Equal(HotspotAction.Keep, on.NextAction(false), "retain already verified external hotspot");
+        on.TargetAdapter = null;
+        Equal(HotspotAction.Stop, on.NextAction(true), "lost phone cannot retain hotspot");
+
+        var off = PcHotspotSnapshot.Available(PcHotspotState.Off, "", 0, 8, "");
+        Equal(HotspotAction.Wait, off.NextAction(true), "wait for exact phone instead of defaulting to ethernet");
+        off.TargetAdapter = second;
+        Equal(HotspotAction.Start, off.NextAction(true), "rebind once requested phone is ready");
+        Equal(HotspotAction.Wait, off.NextAction(false), "manual off remains off");
     }
 
     private static void Hotspot()
@@ -279,6 +306,48 @@ internal static class ParserTests
         Equal("0123456789ABCDEF", DeviceSelection.ShortSerial("0123456789ABCDEF"), "short serial keeps 16 chars");
     }
 
+    private static void TetherQuotaTests()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "quota-" + Guid.NewGuid().ToString("N"));
+        var main = new ManagedDevice("main", 0, 1, TrafficCarrier.Broadnet);
+        var backup = new ManagedDevice("backup", 0, 2, TrafficCarrier.Telecom, remainingThresholdG: 1.25);
+        var managed = new[] { main, backup };
+        var devices = new[] { new AdbDevice("main", "device", ""), new AdbDevice("backup", "device", "") };
+        IList<string> priority = ManagedDeviceStore.PrioritySerials(managed);
+        var quota = new TetherQuota(dir);
+        BroadnetTraffic Reading(double kb) => new BroadnetTraffic { Packages = { new BroadnetPackage { RemainKb = kb } } };
+        string Target() => DeviceSelection.ResolveForSharing(devices, priority, "main", "main", quota.LowOnlineSerials()).Device?.Serial;
+        try
+        {
+            quota.UpdateOnlineAsync(devices, managed, null).GetAwaiter().GetResult();
+            Equal("main", Target(), "unknown quota retains priority");
+            quota.Record(TrafficCarrier.Broadnet, Reading(5 * 1048576));
+            Equal("main", Target(), "threshold equality permits sharing");
+            quota.Record(TrafficCarrier.Broadnet, Reading(5 * 1048576 - 1));
+            Equal("backup", Target(), "one KB below threshold switches to backup");
+            quota.Record(TrafficCarrier.Broadnet, Reading(double.NaN));
+            Equal("backup", Target(), "invalid reading preserves low quota");
+            quota.Record(TrafficCarrier.Telecom, Reading(0));
+            Equal(null, Target(), "all low stops sharing");
+            quota = new TetherQuota(dir);
+            quota.UpdateOnlineAsync(devices, managed, null).GetAwaiter().GetResult();
+            Equal(null, Target(), "restart retains exhausted quotas");
+            var renewed = Reading(3 * 1048576);
+            renewed.Packages.Add(new BroadnetPackage { RemainKb = 2 * 1048576 });
+            quota.Record(TrafficCarrier.Broadnet, renewed);
+            Equal("main", Target(), "renewed quota restores priority");
+            Equal(5.0, ManagedDeviceStore.Parse("legacy|-1|1|1")[0].RemainingThresholdG, "legacy threshold");
+            foreach (double threshold in new[] { 1.0, 1.25, 1e20 })
+            {
+                var custom = new ManagedDevice("a", 0, 3, TrafficCarrier.None, false, true, threshold);
+                var saved = ManagedDeviceStore.Parse(ManagedDeviceStore.Serialize(new[] { custom }))[0];
+                Equal(threshold, saved.RemainingThresholdG, "custom threshold round trip");
+                Equal(true, saved.AutoScreenOff, "threshold preserves other options");
+            }
+        }
+        finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    }
+
     private static void ManagedDeviceTests()
     {
         // 解析与去重、按数字优先级排序。
@@ -387,6 +456,15 @@ internal static class ParserTests
             "settings update timestamp");
 
         // 空文件 / 缺字段 / 未知字段：用默认值，不能被无关内容带偏。
+        const string currentDevices = "demo|1|2|2|0|1|6.25;legacy|0|1|1";
+        const string oldDevices = "demo|1|2|2|0|1|6.25|18900000000|1;legacy|0|1|1";
+        string oldSettings = "{\"Extra\":\"untouched\",\"ManagedDevices\":\"" + oldDevices + "\"}";
+        string cleaned = SettingsFile.RemoveLegacyLoginFields(oldSettings);
+        Equal(oldSettings.Replace(oldDevices, currentDevices), cleaned, "remove legacy login data only");
+        Equal(cleaned, SettingsFile.RemoveLegacyLoginFields(cleaned), "settings cleanup is idempotent");
+        Equal(ManagedDeviceStore.Serialize(ManagedDeviceStore.Parse(currentDevices)),
+            ManagedDeviceStore.Serialize(ManagedDeviceStore.Parse(oldDevices)), "legacy device options survive saving");
+
         SettingsData empty = SettingsFile.Parse("{}");
         Equal(1, empty.Schema, "empty settings schema");
         Equal(string.Empty, empty.AdbDirectory, "empty settings adb directory");
@@ -515,6 +593,67 @@ internal static class ParserTests
         Equal(false, SmsSenderFilter.ShouldNotify(string.Empty, new List<SmsMessage>()), "sender filter empty batch");
     }
 
+    private static async Task UsbInternetTests()
+    {
+        var clock = DateTime.UtcNow;
+        var guard = new UsbInternetWatchdog();
+        guard.Select("p1");
+        Equal(false, guard.Observe(UsbInternetState.GatewayUnavailable, clock, true), "one failure leaves USB alone");
+        Equal(false, guard.Due(clock.AddSeconds(4), true), "network event respects debounce");
+        Equal(true, guard.Due(clock.AddSeconds(5), false), "retry after five seconds");
+        guard.Observe(UsbInternetState.Internet, clock.AddSeconds(5), true);
+        Equal(false, guard.Observe(UsbInternetState.NoInternet, clock.AddSeconds(10), true), "new failure after success");
+        Equal(false, guard.Observe(UsbInternetState.NoInternet, clock.AddSeconds(15), true), "second failure");
+        Equal(true, guard.Observe(UsbInternetState.NoInternet, clock.AddSeconds(20), true), "third failure schedules recovery");
+        Equal(false, guard.Observe(UsbInternetState.NoInternet, clock.AddMinutes(2), true), "cooldown avoids repeated resets");
+        var actions = new List<string>();
+        Task<bool> Change(string serial, bool enabled)
+        {
+            actions.Add(serial + (enabled ? "+" : "-"));
+            return Task.FromResult(true);
+        }
+        Task<bool> Verify(string serial) { actions.Add("test:" + serial); return Task.FromResult(serial == "p3"); }
+        string selected = await guard.RecoverAsync("p1", UsbInternetState.GatewayUnavailable, new[] { "p2", "p3" }, Change, Verify, default);
+        Equal("p3", selected, "select verified candidate");
+        Equal("p1-,p1+,test:p1,p2+,test:p2,p2-,p3+,test:p3", string.Join(",", actions), "cycle primary, rollback failed trial, verify before switching");
+        var excluded = new HashSet<string>();
+        var devices = new List<AdbDevice> { new("p1", "device", ""), new("p2", "device", ""), new("p3", "device", "") };
+        guard.ExcludeFailed(devices, new[] { "p1","p2","p3" }, excluded);
+        Equal(true, excluded.SetEquals(new[] { "p1","p2" }), "keep the verified backup selected");
+        excluded.Clear();
+        excluded.Add("p3");
+        guard.ExcludeFailed(devices, new[] { "p1","p2","p3" }, excluded);
+        Equal(true, excluded.SetEquals(new[] { "p3" }), "retain quota exclusion when backup becomes ineligible");
+        actions.Clear();
+        selected = await guard.RecoverAsync("p1", UsbInternetState.NoInternet, Array.Empty<string>(), Change, Verify, default);
+        Equal("", selected, "offline with no backup");
+        Equal(0, actions.Count, "reachable gateway avoids USB resets");
+        selected = await guard.RecoverAsync("p1", UsbInternetState.GatewayUnavailable, new[] { "p2" }, Change,
+            serial => Task.FromResult(serial == "p1"), default);
+        Equal("p1", selected, "working primary retained after verifying repair");
+        Equal("p1-,p1+", string.Join(",", actions), "no backup touched after successful repair");
+        actions.Clear();
+        selected = await guard.RecoverAsync("p1", UsbInternetState.NoInternet, new[] { "p2", "p3" }, (serial, enable) =>
+        {
+            actions.Add(serial + (enable ? "+" : "-"));
+            return Task.FromResult(enable);
+        }, serial => Task.FromResult(false), default);
+        Equal("", selected, "failed rollback does not commit a switch");
+        Equal("p2+,p2-", string.Join(",", actions), "avoid starting a third device before failed trial stops");
+        guard.Select("p2");
+        Equal(false, guard.ConfirmedFault, "new target has independent confirmation");
+        for (int i = 0; i < 4; i++)
+            Equal(false, guard.Observe(UsbInternetState.NoInternet, clock.AddSeconds(5 * i), false), "monitor-only never schedules recovery");
+
+        string testSerial = Environment.GetEnvironmentVariable("ADV_TEST_ONLINE_USB_SERIAL");
+        if (!string.IsNullOrEmpty(testSerial))
+        {
+            var actual = await UsbInternetProbe.CheckAsync(testSerial, default);
+            Console.WriteLine("Read-only USB Internet probe: " + actual);
+            Equal(UsbInternetState.Internet, actual, "live HTTP probe bound to selected phone");
+        }
+    }
+
     private static void UsbTetherWatchdogTests()
     {
         DateTime t = new DateTime(2026, 11, 11, 5, 0, 0, DateTimeKind.Utc);
@@ -569,6 +708,55 @@ internal static class ParserTests
     /// TetherLog 实例并发写同一文件；旧版实例级锁 + File.AppendAllText(FileShare.Read)
     /// 会抛 IOException 并冒泡成「USB 网络共享」错误气泡。
     /// </summary>
+    private static void AnomalyLogTests()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "vitals-anomalies-" + Guid.NewGuid().ToString("N"));
+        var t = new DateTimeOffset(2026, 11, 27, 8, 0, 0, TimeSpan.FromHours(8));
+        var sample = new DeviceSnapshot { Connected = true, DeviceSerial = "one", DeviceModel = "Phone" };
+        try
+        {
+            var log = new AnomalyLog(dir);
+            log.Observe(sample, t);
+            Equal(0, log.Entries.Count, "unknown signal and temperature are not anomalies");
+            sample.RsrpDbm = -105;
+            sample.BatteryTemperatureC = 44.9;
+            log.Observe(sample, t);
+            Equal(0, log.Entries.Count, "normal thresholds");
+            sample.SinrDb = 4;
+            sample.BatteryTemperatureC = 45;
+            sample.ThermalStatus = 3;
+            log.Observe(sample, t);
+            Equal(3, log.Entries.Count, "weak SINR, hot battery and thermal limit recorded together");
+            log.Observe(sample, t.AddSeconds(3));
+            Equal(3, log.Entries.Count, "ongoing conditions deduplicated");
+            sample.SinrDb = 10;
+            log.Observe(sample, t.AddSeconds(6));
+            sample.RsrpDbm = -110;
+            log.Observe(sample, t.AddSeconds(9));
+            Equal(4, log.Entries.Count, "recovered signal can become weak again");
+            Equal("信号弱", log.Entries[0].Kind, "newest event first");
+            Equal(true, log.Entries[0].Detail.Contains("-110 dBm"), "signal reading retained");
+            sample.DeviceSerial = "two";
+            log.Observe(sample, t.AddSeconds(12));
+            Equal(7, log.Entries.Count, "conditions tracked independently after device switch");
+            sample.Connected = false;
+            sample.Error = "设备未连接";
+            log.Observe(sample, t.AddSeconds(15));
+            log.Observe(sample, t.AddSeconds(18));
+            Equal(8, log.Entries.Count, "one disconnect event");
+            var loaded = new AnomalyLog(dir);
+            loaded.Maintain(t.AddHours(72));
+            Equal(5, loaded.Entries.Count, "restart removes events exactly 72 hours old");
+            Equal(5, File.ReadAllLines(Path.Combine(dir, "anomalies.jsonl")).Length, "expired entries removed on disk");
+            loaded.Maintain(t.AddHours(73));
+            Equal(0, loaded.Entries.Count, "idle journal expires without new events");
+            var restarted = new AnomalyLog(dir);
+            restarted.Maintain(t.AddHours(73));
+            Equal(0, restarted.Entries.Count, "expired entries stay removed");
+        }
+        finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    }
+
     private static void LogRobustness()
     {
         string directory = Path.Combine(Path.GetTempPath(), "adv-log-" + Guid.NewGuid().ToString("N"));
@@ -796,6 +984,8 @@ internal static class ParserTests
     private static void TelecomTrafficTests()
     {
         // 单位换算：KB 原样、MB×1024、GB×1048576、无单位按 G。
+        Equal(true, BroadnetPackage.TryParseKb("128 M", "G", out double remainKb), "remaining amount has its own unit");
+        Near(131072, remainKb, "MB should not be counted as GB");
         Near(512, TelecomTrafficParser.UnitToKb("512KB"), "telecom unit KB");
         Near(2048, TelecomTrafficParser.UnitToKb("2MB"), "telecom unit MB");
         Near(138.85 * 1048576, TelecomTrafficParser.UnitToKb("138.85GB"), "telecom unit GB");

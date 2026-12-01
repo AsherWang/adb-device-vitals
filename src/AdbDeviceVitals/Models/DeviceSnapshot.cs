@@ -79,6 +79,37 @@ namespace AdbDeviceVitals.Models
             UpstreamInterface = string.Empty;
         }
 
+        public bool BatteryHot => BatteryTemperatureC >= 45;
+        public bool ThermallyLimited => ThermalStatus >= 3;
+
+        internal int? SignalScore
+        {
+            get
+            {
+                if (!Connected || (!RsrpDbm.HasValue && !SinrDb.HasValue)) return null;
+                return Math.Min(RsrpDbm.HasValue ? RsrpScore(RsrpDbm.Value) : 4,
+                    SinrDb.HasValue ? SinrScore(SinrDb.Value) : 4);
+            }
+        }
+
+        private static int RsrpScore(int dbm)
+        {
+            if (dbm >= -80) return 4;
+            if (dbm >= -90) return 3;
+            if (dbm >= -105) return 2;
+            if (dbm >= -110) return 1;
+            return 0;
+        }
+
+        private static int SinrScore(int db)
+        {
+            if (db >= 20) return 4;
+            if (db >= 13) return 3;
+            if (db >= 5) return 2;
+            if (db >= 0) return 1;
+            return 0;
+        }
+
         public DeviceSnapshot Copy()
         {
             return (DeviceSnapshot)MemberwiseClone();

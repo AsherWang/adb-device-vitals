@@ -70,12 +70,14 @@
                                  Style="{StaticResource SettingsNavItem}" Click="NavItem_Click" />
                     <RadioButton Content="短信与通知" Tag="3" GroupName="SettingsNav"
                                  Style="{StaticResource SettingsNavItem}" Click="NavItem_Click" />
+                    <RadioButton x:Name="NavAnomalies" Content="异常日志" Tag="5" GroupName="SettingsNav"
+                                 Style="{StaticResource SettingsNavItem}" Click="NavItem_Click" />
                     <RadioButton Content="关于" Tag="4" GroupName="SettingsNav"
                                  Style="{StaticResource SettingsNavItem}" Click="NavItem_Click" />
                 </StackPanel>
             </Border>
 
-            <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
+            <ScrollViewer x:Name="SettingsPages" Grid.Column="1" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
                 <Grid Margin="26,16,26,24">
                     <StackPanel x:Name="Page0" Visibility="Visible">
                         <TextBlock Text="常规" FontSize="26" FontWeight="SemiBold" />
@@ -197,7 +199,7 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center">
                                         <TextBlock Text="断开后自动重新开启" FontSize="14" />
-                                        <TextBlock Text="连续确认 20 秒，失败冷却 60 秒；手动关闭后暂停" FontSize="12" Opacity="0.62" Margin="0,3,0,0" />
+                                        <TextBlock Text="共享断开时重新开启。受管手机共享已开启时也检查电脑联网，连续失败后尝试恢复或切换备用设备。" TextWrapping="Wrap" FontSize="12" Opacity="0.62" Margin="0,3,0,0" />
                                     </StackPanel>
                                     <ui:ToggleSwitch Grid.Column="1" x:Name="AutoRecoverUsbTetheringSwitch" VerticalAlignment="Center" Margin="16,0,0,0" />
                                 </Grid>
@@ -274,6 +276,48 @@
                     </StackPanel>
                 </Grid>
             </ScrollViewer>
+
+            <Grid x:Name="AnomalyPage" Grid.Column="1" Margin="26,16,26,24" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <TextBlock Text="异常日志" FontSize="26" FontWeight="SemiBold"/>
+                <TextBlock Grid.Row="1" Text="最近 72 小时 · 按发现时间倒序" FontSize="12" Opacity="0.65" Margin="0,4,0,16"/>
+                <ListBox x:Name="AnomalyList" Grid.Row="2" HorizontalContentAlignment="Stretch"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         VirtualizingPanel.VirtualizationMode="Recycling" BorderThickness="0" Background="Transparent">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Margin="4,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="{Binding Kind}" FontWeight="SemiBold" FontSize="14"/>
+                                <TextBlock Grid.Column="1" Text="{Binding LocalTime}" Opacity="0.65" FontSize="12"/>
+                                <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Device}" Opacity="0.7" FontSize="12" Margin="0,2,0,0"/>
+                                <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Text="{Binding Detail}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <TextBlock Grid.Row="2" Text="最近 72 小时没有异常记录。" Margin="4,12" VerticalAlignment="Top" Opacity="0.7">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasItems, ElementName=AnomalyList}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Grid>
         </Grid>
 
         <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="#14000000">

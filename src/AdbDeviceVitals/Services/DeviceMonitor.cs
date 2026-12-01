@@ -24,9 +24,18 @@ namespace AdbDeviceVitals.Services
         private long? _lastRx;
         private long? _lastTx;
 
-        public DeviceMonitor(AdbClient adb)
+        private readonly TetherQuota _quota;
+        private readonly CarrierDetector _detector;
+        private readonly UsbInternetWatchdog _internet;
+
+        public DeviceMonitor(AdbClient adb) : this(adb, null, null) { }
+
+        internal DeviceMonitor(AdbClient adb, TetherQuota quota, CarrierDetector detector, UsbInternetWatchdog internet = null)
         {
             _adb = adb;
+            _quota = quota;
+            _detector = detector;
+            _internet = internet;
             _last = new DeviceSnapshot();
         }
 
@@ -52,11 +61,20 @@ namespace AdbDeviceVitals.Services
             }
 
             IList<AdbDevice> devices = await _adb.ListDevicesAsync().ConfigureAwait(false);
-            DeviceSelection selection = DeviceSelection.ResolveWithPriority(devices,
-                AppSettings.DevicePriorityList, AppSettings.TargetDeviceSerial, DeviceSelection.ActiveSerial);
-            snapshot.AutoSwitchedToFallback = selection.JustSwitched;
-            snapshot.SwitchedBackToPreferred = selection.SwitchBack;
-            snapshot.SwitchFromSerial = selection.PreviousSerial;
+            var low = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (_quota != null && (AppSettings.AutoEnableUsbTethering || AppSettings.AutoRecoverUsbTethering))
+            {
+                await _quota.UpdateOnlineAsync(devices, AppSettings.ManagedDeviceList, _detector).ConfigureAwait(false);
+                low = _quota.LowOnlineSerials();
+            }
+            IList<string> priority = AppSettings.DevicePriorityList;
+            if (AppSettings.AutoRecoverUsbTethering) _internet?.ExcludeFailed(devices, priority, low);
+            string preferred = AppSettings.TargetDeviceSerial;
+            string active = DeviceSelection.ActiveSerial;
+            DeviceSelection selection = DeviceSelection.ResolveForSharing(devices, priority, preferred, active, low);
+            // 即使所有手机都暂停共享，也继续采集在线手机的短信、电池和流量。
+            if (selection.Device == null && low.Count > 0 && selection.AuthorizedCount == 0)
+                selection = DeviceSelection.ResolveWithPriority(devices, priority, preferred, active);
             if (selection.Device != null) DeviceSelection.SetActiveSerial(selection.Device.Serial);
             if (selection.Device == null)
             {
@@ -81,6 +99,9 @@ namespace AdbDeviceVitals.Services
                 forceFull = true;
             }
 
+            snapshot.AutoSwitchedToFallback = selection.JustSwitched;
+            snapshot.SwitchedBackToPreferred = selection.SwitchBack;
+            snapshot.SwitchFromSerial = selection.PreviousSerial;
             snapshot.Connected = true;
             snapshot.DeviceSerial = device.Serial;
             snapshot.DeviceModel = device.Model;

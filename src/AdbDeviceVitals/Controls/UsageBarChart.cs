@@ -6,7 +6,7 @@ using System.Windows.Media;
 namespace AdbDeviceVitals.Controls
 {
     /// <summary>
-    /// 广电用量「按小时」柱状图。自绘 FrameworkElement（和 HistoryChart 同思路），
+    /// 广电用量「按小时」柱状图。自绘 FrameworkElement，
     /// 不走 XAML 绑定 —— 上次详情窗卡死就是只读属性被 TwoWay 绑定坑过，这里直接代码喂数据。
     /// 24 根柱对应 0~23 点，高度按当小时用量 / 全日最大用量归一。
     /// </summary>

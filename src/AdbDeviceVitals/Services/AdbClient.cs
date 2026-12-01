@@ -88,7 +88,8 @@ namespace AdbDeviceVitals.Services
                 if (!IsDaemonFault(result)) return result;
 
                 TetherLog log = new TetherLog();
-                log.Write("daemon fault adb=" + AdbPath + " args=" + arguments + " exit=" + result.ExitCode + " " + Brief(result));
+                bool smsQuery = arguments.Contains("content://sms", StringComparison.Ordinal);
+                log.Write("daemon fault adb=" + AdbPath + " args=" + arguments + " exit=" + result.ExitCode + " " + (smsQuery ? "" : Brief(result)));
                 Execute("start-server", 10000);
                 Thread.Sleep(400);
                 result = Execute(arguments, timeoutMs);
@@ -100,7 +101,7 @@ namespace AdbDeviceVitals.Services
 
                 Thread.Sleep(800);
                 result = Execute(arguments, timeoutMs);
-                log.Write("daemon retry exit=" + result.ExitCode + " " + Brief(result));
+                log.Write("daemon retry exit=" + result.ExitCode + " " + (smsQuery ? "" : Brief(result)));
                 return result;
             }
         }

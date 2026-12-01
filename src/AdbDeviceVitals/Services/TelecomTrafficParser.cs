@@ -25,9 +25,10 @@ namespace AdbDeviceVitals.Services
                     JsonElement root = doc.RootElement;
                     if (!TryGet(root, "data", out JsonElement data)) return null;
                     double usedGeneral = UnitToKb(GetString(data, "usedGeneralData"));
-                    double remainGeneral = UnitToKb(GetString(data, "remainingGeneralData"));
                     double usedDedicated = UnitToKb(GetString(data, "usedDedicatedData"));
-                    double remainDedicated = UnitToKb(GetString(data, "remainingDedicatedData"));
+                    if (!TryRemaining(data, "remainingGeneralData", usedGeneral, out double remainGeneral)
+                        || !TryRemaining(data, "remainingDedicatedData", usedDedicated, out double remainDedicated))
+                        return null;
                     if (remainGeneral <= 0 && remainDedicated <= 0 && usedGeneral <= 0 && usedDedicated <= 0)
                         return null;
                     if (usedGeneral > 0 || remainGeneral > 0)
@@ -61,6 +62,14 @@ namespace AdbDeviceVitals.Services
             return result;
         }
 
+        private static bool TryRemaining(JsonElement data, string field, double used, out double kb)
+        {
+            string raw = GetString(data, field);
+            kb = 0;
+            if (raw.Length == 0 && used == 0) return true;
+            return BroadnetPackage.TryParseKb(raw, "G", out kb);
+        }
+
         private static BroadnetPackage MakePackage(string name, double usedKb, double remainKb)
         {
             return new BroadnetPackage
@@ -79,19 +88,7 @@ namespace AdbDeviceVitals.Services
         /// <summary>"138.85GB" / "0.00KB" → KB 数值。电信字段自带单位。</summary>
         internal static double UnitToKb(string raw)
         {
-            if (string.IsNullOrWhiteSpace(raw)) return 0;
-            string text = raw.Trim();
-            int i = 0;
-            while (i < text.Length && (char.IsDigit(text[i]) || text[i] == '.')) i++;
-            double value;
-            if (!double.TryParse(text.Substring(0, i), NumberStyles.Float, CultureInfo.InvariantCulture, out value))
-                return 0;
-            string unit = text.Substring(i).Trim();
-            if (unit.StartsWith("KB", StringComparison.OrdinalIgnoreCase)) return value;
-            if (unit.StartsWith("MB", StringComparison.OrdinalIgnoreCase)) return value * 1024.0;
-            if (unit.StartsWith("GB", StringComparison.OrdinalIgnoreCase)) return value * 1048576.0;
-            if (unit.StartsWith("TB", StringComparison.OrdinalIgnoreCase)) return value * 1073741824.0;
-            return value * 1048576.0; // 无单位按 G 处理
+            return BroadnetPackage.TryParseKb(raw, "G", out double kb) ? kb : 0;
         }
 
         private static string G(double kb)

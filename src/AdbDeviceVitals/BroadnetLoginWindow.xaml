@@ -16,7 +16,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <ui:TitleBar Grid.Row="0" Title="中国广电 · 网上营业厅登录" />
+        <ui:TitleBar Grid.Row="0" x:Name="LoginTitle" Title="中国广电 · 网上营业厅登录" />
 
         <Grid Grid.Row="1" Margin="20,4,20,10">
             <Grid.ColumnDefinitions>

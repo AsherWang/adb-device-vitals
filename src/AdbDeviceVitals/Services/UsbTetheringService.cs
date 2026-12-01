@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
@@ -72,18 +73,24 @@ namespace AdbDeviceVitals.Services
 
         private readonly AdbClient _adb;
 
-        public UsbTetheringService(AdbClient adb)
+        private readonly Func<string, bool, bool> _canChange;
+        private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new(StringComparer.OrdinalIgnoreCase);
+
+        public UsbTetheringService(AdbClient adb) : this(adb, null) { }
+
+        internal UsbTetheringService(AdbClient adb, Func<string, bool, bool> canChange)
         {
             _adb = adb;
+            _canChange = canChange;
         }
 
-        public async Task<UsbTetherResult> EnsureAsync(CancellationToken cancellationToken)
+        public async Task<UsbTetherResult> EnsureAsync(CancellationToken cancellationToken, string serial = null)
         {
             TetherLog log = new TetherLog();
             log.Write("auto-enable start adb=" + _adb.AdbPath);
             try
             {
-                UsbTetherResult result = await EnsureCoreAsync(cancellationToken, log).ConfigureAwait(false);
+                UsbTetherResult result = await EnsureCoreAsync(cancellationToken, log, serial).ConfigureAwait(false);
                 log.Write("auto-enable result " + result.Message);
                 return result;
             }
@@ -94,13 +101,13 @@ namespace AdbDeviceVitals.Services
             }
         }
 
-        public async Task<UsbTetherResult> SetEnabledAsync(bool enable, CancellationToken cancellationToken)
+        public async Task<UsbTetherResult> SetEnabledAsync(bool enable, CancellationToken cancellationToken, string serial = null)
         {
             TetherLog log = new TetherLog();
             log.Write("manual " + (enable ? "enable" : "disable") + " log=" + log.FilePath);
             try
             {
-                UsbTetherResult result = await SetEnabledCoreAsync(enable, cancellationToken, log).ConfigureAwait(false);
+                UsbTetherResult result = await SetEnabledCoreAsync(enable, cancellationToken, log, serial).ConfigureAwait(false);
                 log.Write("manual result " + result.Message);
                 return result;
             }
@@ -116,7 +123,7 @@ namespace AdbDeviceVitals.Services
             }
         }
 
-        private async Task<UsbTetherResult> EnsureCoreAsync(CancellationToken cancellationToken, TetherLog log)
+        private async Task<UsbTetherResult> EnsureCoreAsync(CancellationToken cancellationToken, TetherLog log, string serial)
         {
             DateTime deadline = DateTime.UtcNow + DiscoveryWindow;
             string pendingReason = "未找到已授权的 Android 设备。";
@@ -137,7 +144,7 @@ namespace AdbDeviceVitals.Services
                 else
                 {
                     IList<AdbDevice> devices = await ListLoggedAsync(log).ConfigureAwait(false);
-                    DeviceSelection selection = DeviceSelection.Resolve(devices, DeviceSelection.EffectiveSerial);
+                    DeviceSelection selection = DeviceSelection.Resolve(devices, serial ?? DeviceSelection.EffectiveSerial);
                     AdbDevice device = selection.Device;
                     if (device == null)
                     {
@@ -148,13 +155,9 @@ namespace AdbDeviceVitals.Services
                     }
                     else
                     {
-                        ProbeSnapshot probe = await ProbeAsync(device.Serial, log).ConfigureAwait(false);
-                        if (probe.State == Probe.Ready) return UsbTetherResult.AlreadyActive();
-                        if (probe.State == Probe.Inactive)
-                        {
-                            CommandResult command = await RunLoggedAsync(log, device.Serial, EnableFunctionCommand, 8000).ConfigureAwait(false);
-                            return await ConfirmAsync(device.Serial, command, cancellationToken, true, true, log).ConfigureAwait(false);
-                        }
+                        UsbTetherResult change = await ChangeDeviceAsync(device.Serial, true, true, cancellationToken, log)
+                            .ConfigureAwait(false);
+                        if (change != null) return change;
                         pendingReason = "无法读取网络共享状态。";
                         log.Write(pendingReason);
                     }
@@ -167,22 +170,43 @@ namespace AdbDeviceVitals.Services
             return UsbTetherResult.Stopped();
         }
 
-        private async Task<UsbTetherResult> SetEnabledCoreAsync(bool enable, CancellationToken cancellationToken, TetherLog log)
+        private async Task<UsbTetherResult> SetEnabledCoreAsync(bool enable, CancellationToken cancellationToken, TetherLog log, string serial)
         {
             if (!_adb.IsAvailable) return UsbTetherResult.Failed("找不到 adb.exe。");
             IList<AdbDevice> devices = await ListLoggedAsync(log).ConfigureAwait(false);
-            DeviceSelection selection = DeviceSelection.Resolve(devices, DeviceSelection.EffectiveSerial);
+            DeviceSelection selection = DeviceSelection.Resolve(devices, serial ?? DeviceSelection.EffectiveSerial);
             AdbDevice device = selection.Device;
             if (device == null) return UsbTetherResult.Failed(selection.Message);
 
-            log.Write("device " + device.Serial + " " + device.Model);
-            ProbeSnapshot probe = await ProbeAsync(device.Serial, log).ConfigureAwait(false);
-            if (enable && probe.State == Probe.Ready) return UsbTetherResult.AlreadyActive();
-            if (!enable && probe.State == Probe.Inactive) return UsbTetherResult.AlreadyInactive();
+            return await ChangeDeviceAsync(device.Serial, enable, false, cancellationToken, log).ConfigureAwait(false);
+        }
 
-            string command = enable ? EnableFunctionCommand : DisableFunctionCommand;
-            CommandResult result = await RunLoggedAsync(log, device.Serial, command, 8000).ConfigureAwait(false);
-            return await ConfirmAsync(device.Serial, result, cancellationToken, enable, false, log).ConfigureAwait(false);
+        internal Task<UsbTetherResult> ChangeForInternetRecoveryAsync(string serial, bool enable, Func<bool> stillAllowed, CancellationToken token)
+        {
+            return ChangeDeviceAsync(serial, enable, false, token, new TetherLog(), stillAllowed);
+        }
+
+        private async Task<UsbTetherResult> ChangeDeviceAsync(string serial, bool enable, bool discovering,
+            CancellationToken token, TetherLog log, Func<bool> recoveryGuard = null)
+        {
+            var gate = _locks.GetOrAdd(serial, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                bool Allowed() => recoveryGuard?.Invoke() ?? (_canChange?.Invoke(serial, enable) ?? true);
+                if (!Allowed()) return UsbTetherResult.Stopped();
+                ProbeSnapshot probe = await ProbeAsync(serial, log).ConfigureAwait(false);
+                if (enable && probe.State == Probe.Ready) return UsbTetherResult.AlreadyActive();
+                if (!enable && probe.State == Probe.Inactive && !HasTetherFunction(probe.Functions))
+                    return UsbTetherResult.AlreadyInactive();
+                if (discovering && probe.State == Probe.Unreadable) return null;
+                token.ThrowIfCancellationRequested();
+                if (!Allowed()) return UsbTetherResult.Stopped();
+                var result = await RunLoggedAsync(log, serial, enable ? EnableFunctionCommand : DisableFunctionCommand, 8000)
+                    .ConfigureAwait(false);
+                return await ConfirmAsync(serial, result, token, enable, discovering, log).ConfigureAwait(false);
+            }
+            finally { gate.Release(); }
         }
 
         private async Task<UsbTetherResult> ConfirmAsync(string serial, CommandResult command, CancellationToken cancellationToken, bool enable, bool stopWhenSettingOff, TetherLog log)

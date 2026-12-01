@@ -12,13 +12,14 @@ using WF = System.Windows.Forms;
 namespace AdbDeviceVitals
 {
     /// <summary>
-    /// Win11 设置风格：左侧自定义导航栏分五组，右侧分组卡片，每行「标题 + 说明 + 右侧控件」。
+    /// Win11 设置风格：左侧自定义导航栏，右侧分组卡片，每行「标题 + 说明 + 右侧控件」。
     /// 校验、设备列表与保存逻辑与旧 SettingsForm 完全一致。
     /// </summary>
     public partial class SettingsWindow
     {
         private static readonly Brush Warning = MakeBrush(0xB0, 0x48, 0x1C);
 
+        private readonly AnomalyLog _anomalies;
         private readonly AdbClient _adb;
         private readonly CarrierDetector _carrierDetector;
         private readonly Func<Task> _checkForUpdates;
@@ -43,8 +44,13 @@ namespace AdbDeviceVitals
         }
 
         public SettingsWindow(AdbClient adb, Func<Task> checkForUpdates)
+            : this(adb, checkForUpdates, new AnomalyLog(new CsvLogger().LogDirectory)) { }
+
+        internal SettingsWindow(AdbClient adb, Func<Task> checkForUpdates, AnomalyLog anomalies)
         {
             InitializeComponent();
+            _anomalies = anomalies;
+            AnomalyList.ItemsSource = anomalies.Entries;
             _adb = adb;
             _carrierDetector = new CarrierDetector(adb);
             _checkForUpdates = checkForUpdates;
@@ -85,6 +91,9 @@ namespace AdbDeviceVitals
             Page2.Visibility = index == 2 ? Visibility.Visible : Visibility.Collapsed;
             Page3.Visibility = index == 3 ? Visibility.Visible : Visibility.Collapsed;
             Page4.Visibility = index == 4 ? Visibility.Visible : Visibility.Collapsed;
+            SettingsPages.Visibility = index == 5 ? Visibility.Collapsed : Visibility.Visible;
+            AnomalyPage.Visibility = index == 5 ? Visibility.Visible : Visibility.Collapsed;
+            if (index == 5) _anomalies.Maintain(DateTimeOffset.UtcNow);
         }
 
         private async Task ReloadDevicesAsync()

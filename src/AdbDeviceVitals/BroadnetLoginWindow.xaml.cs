@@ -62,6 +62,13 @@ namespace AdbDeviceVitals
 
         internal WebView2 BrowserView { get { return Browser; } }
 
+        internal void UseTelecomTitle()
+        {
+            Title = "中国电信 · 网上营业厅登录";
+            LoginTitle.Title = Title;
+            StatusText.ToolTip = "请在电信网上营业厅完成登录，程序会继续查询套餐余量。";
+        }
+
         /// <summary>
         /// 用固定 userDataFolder 初始化内核：cookie（WAF 挑战）和标签页会话都落在这个目录，
         /// 下次启动不必重新过一遍阿里云 WAF。

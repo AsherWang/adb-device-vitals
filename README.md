@@ -40,7 +40,9 @@
 - 最小化到系统托盘
 - 单实例运行；重复启动时自动恢复已有窗口
 
-设备数据均通过本机 ADB 读取。程序不会上传设备数据，也不会保存 ADB 原始输出、IMEI、MEID 或基站标识；短信正文只保留在内存中，不落盘，且默认不在界面上显示。对外请求只有 GitHub 更新检查和公网出口 IPv4 回显（ipinfo.io / api.ipify.org），请求中不含任何设备信息；IPv6 出口直接读本机网卡，不联网。
+电信登录过期后，点击首页的电信余量卡片，在中国电信网上营业厅手动登录。会话有效期间，程序会继续查询余量。
+
+短信正文只保留在内存中。其他联网功能包括运营商余量查询、GitHub 更新检查和公网出口 IPv4 回显。
 
 ## 界面与技术栈
 
@@ -48,7 +50,7 @@
 
 - 目标框架 `net10.0-windows10.0.19041.0`，SDK-style 工程（`UseWPF` + `UseWindowsForms`）。托盘图标仍用 WinForms 的 `NotifyIcon`，WPF-UI 没有提供托盘控件。
 - 系统 API 改为 CsWinRT 强类型调用：`NetworkOperatorTetheringManager` 管电脑热点，`Windows.UI.Notifications` 发 Toast，不再靠 WinRT 反射。
-- 历史曲线 `Controls/HistoryChart.cs` 改为 WPF `FrameworkElement` + `DrawingContext`。
+- 设置中的「异常日志」按时间倒序展示最近 72 小时的弱信号、高温、系统热限制、设备连接和网络共享异常。
 - 采集、配置、短信、守护、多设备仲裁等业务逻辑与之前的 WinForms 版本保持一致，迁移只换 UI 与系统 API 层。
 - 设置页左侧导航是自绘的单选按钮栏：WPF-UI 的 `NavigationView` 会自带一块内容区，塞进窄侧栏时菜单文字会被裁掉。
 

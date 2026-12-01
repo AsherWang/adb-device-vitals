@@ -68,7 +68,7 @@ namespace AdbDeviceVitals.Services
                     string path = Path.Combine(_configDirectory, ConfigFileName);
                     if (File.Exists(path))
                     {
-                        _current = SettingsFile.Parse(File.ReadAllText(path, Encoding.UTF8));
+                        LoadFile(path);
                     }
                     else
                     {
@@ -77,7 +77,6 @@ namespace AdbDeviceVitals.Services
                         MarkMigrated(path);
                         _current = migrated;
                     }
-                    _lastError = string.Empty;
                 }
                 catch (Exception ex)
                 {
@@ -104,8 +103,7 @@ namespace AdbDeviceVitals.Services
                 {
                     string path = Path.Combine(_configDirectory, ConfigFileName);
                     if (!File.Exists(path)) return;
-                    _current = SettingsFile.Parse(File.ReadAllText(path, Encoding.UTF8));
-                    _lastError = string.Empty;
+                    LoadFile(path);
                 }
                 catch (Exception ex)
                 {
@@ -322,12 +320,25 @@ namespace AdbDeviceVitals.Services
             _lastError = string.Empty;
         }
 
-        private static void WriteFile(SettingsData data)
+        private static void LoadFile(string path)
+        {
+            string json = File.ReadAllText(path, Encoding.UTF8);
+            string cleaned = SettingsFile.RemoveLegacyLoginFields(json);
+            _current = SettingsFile.Parse(cleaned);
+            _lastError = string.Empty;
+            if (cleaned == json) return;
+            try { WriteFile(cleaned); }
+            catch (Exception ex) { _lastError = ex.Message; }
+        }
+
+        private static void WriteFile(SettingsData data) => WriteFile(SettingsFile.Serialize(data));
+
+        private static void WriteFile(string json)
         {
             Directory.CreateDirectory(_configDirectory);
             string path = Path.Combine(_configDirectory, ConfigFileName);
             string temp = path + ".tmp";
-            File.WriteAllText(temp, SettingsFile.Serialize(data), new UTF8Encoding(false));
+            File.WriteAllText(temp, json, new UTF8Encoding(false));
             try
             {
                 // 同目录临时文件 + 替换，避免写到一半留下缺尾的 JSON。

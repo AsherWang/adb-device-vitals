@@ -42,6 +42,11 @@
                        Margin="0,18,0,6" TextWrapping="Wrap" />
             <TextBox x:Name="PriorityBox" VerticalContentAlignment="Center" Width="90" HorizontalAlignment="Left" Text="1" />
 
+            <TextBlock Text="剩余流量阈值（G）" FontSize="13" FontWeight="SemiBold" Margin="0,16,0,6" />
+            <TextBox x:Name="ThresholdBox" Width="90" HorizontalAlignment="Left" VerticalContentAlignment="Center" />
+            <TextBlock FontSize="12" Opacity="0.72" Margin="0,4,0,0" TextWrapping="Wrap"
+                       Text="最低 1 G。低于阈值时关闭 USB 自动共享，有可用设备时按优先级切换。" />
+
             <ui:ToggleSwitch x:Name="MeteredUsbSwitch" Margin="0,18,0,4"
                              Content="USB 共享时启用按流量计费的连接" />
             <TextBlock FontSize="12" Opacity="0.72" TextWrapping="Wrap"

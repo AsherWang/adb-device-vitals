@@ -224,6 +224,19 @@ namespace AdbDeviceVitals.Services
                 fallback.AuthorizedCount, fallback.UnauthorizedCount, active, !movingUp, movingUp);
         }
 
+        internal static DeviceSelection ResolveForSharing(IList<AdbDevice> devices, IList<string> priority,
+            string preferred, string active, ISet<string> low)
+        {
+            if (low.Count == 0) return ResolveWithPriority(devices, priority, preferred, active);
+            var eligible = new List<AdbDevice>();
+            foreach (var device in devices)
+                if (device != null && !low.Contains(device.Serial)) eligible.Add(device);
+            if (!eligible.Exists(IsAuthorized))
+                return new DeviceSelection(null, "剩余流量低于阈值，USB 自动共享已暂停", false, false,
+                    preferred, 0, CountUnauthorized(devices));
+            return ResolveWithPriority(eligible, priority, preferred, active);
+        }
+
         /// <summary>serial 在优先级列表里的下标，不在列表返回 -1。</summary>
         private static int RankOf(IList<string> priority, string serial)
         {

@@ -23,7 +23,7 @@ namespace AdbDeviceVitals.Services
                     if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType != NetworkInterfaceType.Ethernet
                         || !SharingDescriptions.Any(s => nic.Description.Contains(s, StringComparison.OrdinalIgnoreCase))
                         || nic.GetIPProperties().UnicastAddresses.Count == 0 || !Guid.TryParse(nic.Id, out var id)) continue;
-                    var phone = FindPhone(id, devices);
+                    var phone = ManagedDeviceStore.Find(devices, FindPhoneSerial(id));
                     if (phone != null) connected.Add(new(id, nic.Name, phone));
                 }
                 catch (Exception ex) { Trace.TraceWarning("USB 网卡识别失败：" + ex.Message); }
@@ -33,7 +33,7 @@ namespace AdbDeviceVitals.Services
 
         private static readonly string[] SharingDescriptions = { "RNDIS", "Remote NDIS", "NCM", "Internet Sharing" };
 
-        private static ManagedDevice FindPhone(Guid adapter, IList<ManagedDevice> devices)
+        internal static string FindPhoneSerial(Guid adapter)
         {
             const string networkClass = @"SYSTEM\CurrentControlSet\Control\Network\{4D36E972-E325-11CE-BFC1-08002BE10318}\";
             using var key = Registry.LocalMachine.OpenSubKey(networkClass + adapter.ToString("B") + @"\Connection");
@@ -44,7 +44,7 @@ namespace AdbDeviceVitals.Services
             {
                 if (CM_Get_Device_IDW(node, buffer, buffer.Capacity, 0) != 0) break;
                 string serial = PhoneSerial(buffer.ToString());
-                if (serial != null) return ManagedDeviceStore.Find(devices, serial);
+                if (serial != null) return serial;
                 if (CM_Get_Parent(out uint parent, node, 0) != 0) break;
                 node = parent;
                 buffer.Clear();

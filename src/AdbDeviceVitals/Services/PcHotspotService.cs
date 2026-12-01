@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
+using System.Linq;
+using Microsoft.Win32;
 using System.Globalization;
 using System.Net.NetworkInformation;
 using System.Threading;
@@ -18,6 +19,8 @@ namespace AdbDeviceVitals.Services
         Unknown
     }
 
+    internal enum HotspotAction { Wait, Keep, Start, Stop }
+
     public sealed class PcHotspotSnapshot
     {
         public bool Supported { get; private set; }
@@ -25,6 +28,16 @@ namespace AdbDeviceVitals.Services
         public string Ssid { get; private set; }
         public int ClientCount { get; private set; }
         public int MaxClientCount { get; private set; }
+        internal Guid? TargetAdapter { get; set; }
+        internal Guid? PublicAdapter { get; set; }
+        internal bool CorrectUpstream => State == PcHotspotState.On && TargetAdapter.HasValue && TargetAdapter == PublicAdapter;
+        internal HotspotAction NextAction(bool startRequested)
+        {
+            if (State == PcHotspotState.On) return CorrectUpstream ? HotspotAction.Keep : HotspotAction.Stop;
+            if (State == PcHotspotState.Off && startRequested && TargetAdapter.HasValue) return HotspotAction.Start;
+            return HotspotAction.Wait;
+        }
+
         public string UpstreamName { get; private set; }
         public string Error { get; private set; }
 
@@ -104,181 +117,153 @@ namespace AdbDeviceVitals.Services
     /// </summary>
     public sealed class PcHotspotService
     {
-        // 开启/关闭后等待系统稳定到目标状态的时间。每轮重建 manager，避免缓存状态。
         private static readonly TimeSpan ConfirmWindow = TimeSpan.FromSeconds(20);
-        private static readonly TimeSpan ConfirmInterval = TimeSpan.FromSeconds(1);
-        // 等待手机网络就绪（RNDIS 网卡拿到地址）的时间，要覆盖 USB 共享切换与网卡重枚举。
-        private static readonly TimeSpan UpstreamWaitWindow = TimeSpan.FromSeconds(120);
-        private static readonly TimeSpan UpstreamWaitInterval = TimeSpan.FromSeconds(3);
+        private static readonly SemaphoreSlim ChangeGate = new(1, 1);
 
-        /// <summary>读取当前热点状态，不做任何修改。可在后台线程调用。</summary>
-        public PcHotspotSnapshot Read()
+        public PcHotspotSnapshot Read() => Read(DeviceSelection.EffectiveSerial);
+        internal PcHotspotSnapshot Read(string serial) => Inspect(serial, out _, out _);
+
+        // 热点开关是全机状态。PublicIndex 才是 Windows ICS 当前公网接口，默认路由只用于取得开关。
+        private static PcHotspotSnapshot Inspect(string serial, out ConnectionProfile target, out ConnectionProfile control)
+        {
+            target = null;
+            control = null;
+            try
+            {
+                var profiles = NetworkInformation.GetConnectionProfiles();
+                var adapters = NetworkInterface.GetAllNetworkInterfaces();
+                var publicIndex = ReadPublicIndex();
+                Guid? publicId = null;
+                string publicName = "";
+                foreach (var nic in adapters)
+                {
+                    try
+                    {
+                        if (nic.OperationalStatus != OperationalStatus.Up || !Guid.TryParse(nic.Id, out var id)) continue;
+                        var properties = nic.GetIPProperties();
+                        if (publicIndex > 0 && nic.Supports(NetworkInterfaceComponent.IPv4)
+                            && properties.GetIPv4Properties()?.Index == publicIndex)
+                        {
+                            publicId = id;
+                            publicName = nic.Name;
+                        }
+                        if (string.IsNullOrEmpty(serial) || nic.NetworkInterfaceType != NetworkInterfaceType.Ethernet
+                            || properties.UnicastAddresses.Count == 0 ||
+                            !string.Equals(UsbTetherAdapter.FindPhoneSerial(id), serial, StringComparison.OrdinalIgnoreCase)) continue;
+                        var profile = profiles.FirstOrDefault(v => v.NetworkAdapter?.NetworkAdapterId == id
+                            && v.GetNetworkConnectivityLevel() != NetworkConnectivityLevel.None);
+                        if (profile != null && (target == null || publicId == id)) target = profile;
+                    }
+                    catch (NetworkInformationException) { } // USB 设备可能正在重新枚举。
+                    catch (UnauthorizedAccessException) { }
+                    catch (System.Runtime.InteropServices.COMException) { }
+                }
+
+                control = profiles.FirstOrDefault(v => publicId.HasValue && v.NetworkAdapter?.NetworkAdapterId == publicId)
+                    ?? target ?? NetworkInformation.GetInternetConnectionProfile() ?? profiles.FirstOrDefault();
+                var manager = CreateManager(control);
+                if (manager == null) return PcHotspotSnapshot.Unavailable("无法读取 Windows 移动热点状态。");
+                var state = StateOf(manager.TetheringOperationalState);
+                var snapshot = PcHotspotSnapshot.Available(state, ReadSsid(manager), (int)manager.ClientCount,
+                    (int)manager.MaxClientCount, state == PcHotspotState.On ? publicName : "");
+                snapshot.PublicAdapter = state == PcHotspotState.On ? publicId : null;
+                snapshot.TargetAdapter = target?.NetworkAdapter?.NetworkAdapterId;
+                return snapshot;
+            }
+            catch (Exception ex) { return PcHotspotSnapshot.Unavailable(ExceptionMessage(ex)); }
+        }
+
+        private static int ReadPublicIndex()
         {
             try
             {
-                Upstream upstream = FindUpstream();
-                ConnectionProfile profile = upstream != null
-                    ? upstream.Profile
-                    : NetworkInformation.GetInternetConnectionProfile();
-                if (profile == null) return PcHotspotSnapshot.Unavailable("找不到可共享的网络连接。");
-
-                NetworkOperatorTetheringManager manager = CreateManager(profile);
-                if (manager == null) return PcHotspotSnapshot.Unavailable("无法创建热点管理器。");
-
-                return PcHotspotSnapshot.Available(
-                    StateOf(manager.TetheringOperationalState),
-                    ReadSsid(manager),
-                    Math.Max(0, (int)manager.ClientCount),
-                    Math.Max(0, (int)manager.MaxClientCount),
-                    upstream == null ? string.Empty : upstream.Name);
+                using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+                using var key = hklm.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\SharedAccess");
+                return key?.GetValue("PublicIndex") is int index ? index : 0;
             }
-            catch (Exception ex)
-            {
-                return PcHotspotSnapshot.Unavailable(ExceptionMessage(ex));
-            }
+            catch (UnauthorizedAccessException) { return 0; }
+            catch (System.Security.SecurityException) { return 0; }
         }
 
-        /// <summary>等待手机网络就绪后开启热点。调用方负责在后台线程执行。</summary>
-        public async Task<PcHotspotResult> EnsureAsync(CancellationToken cancellationToken)
+        public async Task<PcHotspotResult> EnsureAsync(CancellationToken token)
         {
-            TetherLog log = new TetherLog();
-            log.Write("hotspot auto-enable start");
-            DateTime deadline = DateTime.UtcNow + UpstreamWaitWindow;
-
-            while (!cancellationToken.IsCancellationRequested)
-            {
-                if (!AppSettings.AutoStartPcHotspot)
-                {
-                    log.Write("hotspot auto-enable setting off");
-                    return PcHotspotResult.Stopped();
-                }
-
-                PcHotspotSnapshot snapshot = Read();
-                if (!snapshot.Supported)
-                {
-                    log.Write("hotspot unsupported " + snapshot.Error);
-                    return PcHotspotResult.Failed(snapshot.Error);
-                }
-                if (snapshot.State == PcHotspotState.On)
-                {
-                    log.Write("hotspot already on");
-                    return PcHotspotResult.AlreadyActive();
-                }
-
-                Upstream upstream = FindUpstream();
-                if (upstream != null && upstream.HasLink)
-                {
-                    log.Write("hotspot upstream ready " + upstream.Name + " level=" + upstream.ConnectivityLevel);
-                    return await SetEnabledCoreAsync(true, cancellationToken, log).ConfigureAwait(false);
-                }
-
-                if (DateTime.UtcNow >= deadline)
-                {
-                    log.Write("hotspot upstream wait timeout");
-                    return PcHotspotResult.Failed("等待手机网络就绪超时，未开启电脑热点。");
-                }
-                await Task.Delay(UpstreamWaitInterval, cancellationToken).ConfigureAwait(false);
-            }
-
-            return PcHotspotResult.Stopped();
+            if (!AppSettings.AutoStartPcHotspot) return PcHotspotResult.Stopped();
+            return await SetEnabledAsync(true, DeviceSelection.EffectiveSerial, token).ConfigureAwait(false);
         }
 
-        /// <summary>手动开/关热点。调用方负责在后台线程执行。</summary>
-        public PcHotspotResult SetEnabled(bool enable)
+        public PcHotspotResult SetEnabled(bool enable) =>
+            SetEnabledAsync(enable, DeviceSelection.EffectiveSerial, CancellationToken.None).GetAwaiter().GetResult();
+
+        internal async Task<PcHotspotResult> SetEnabledAsync(bool enable, string serial, CancellationToken token)
         {
-            TetherLog log = new TetherLog();
-            log.Write("hotspot manual " + (enable ? "enable" : "disable"));
+            await ChangeGate.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                PcHotspotResult result = SetEnabledCoreAsync(enable, CancellationToken.None, log)
-                    .GetAwaiter().GetResult();
-                log.Write("hotspot manual result " + result.Message);
-                return result;
-            }
-            catch (OperationCanceledException)
-            {
-                return PcHotspotResult.Stopped();
-            }
-            catch (Exception ex)
-            {
-                log.Write("hotspot manual exception " + ExceptionMessage(ex));
-                return PcHotspotResult.Failed(ExceptionMessage(ex));
-            }
-        }
-
-        private async Task<PcHotspotResult> SetEnabledCoreAsync(bool enable, CancellationToken cancellationToken, TetherLog log)
-        {
-            Upstream upstream = FindUpstream();
-            ConnectionProfile profile = upstream != null
-                ? upstream.Profile
-                : NetworkInformation.GetInternetConnectionProfile();
-            if (profile == null) return PcHotspotResult.Failed("找不到可共享的网络连接。");
-
-            NetworkOperatorTetheringManager manager = CreateManager(profile);
-            if (manager == null) return PcHotspotResult.Failed("无法创建热点管理器。");
-
-            PcHotspotState state = StateOf(manager.TetheringOperationalState);
-            if (enable && state == PcHotspotState.On) return PcHotspotResult.AlreadyActive();
-            if (!enable && state == PcHotspotState.Off) return PcHotspotResult.AlreadyInactive();
-
-            if (enable)
-            {
-                if (upstream == null)
-                    return PcHotspotResult.Failed("未找到手机共享出来的网卡，请确认 USB 网络共享已开启。");
-                if (!upstream.HasLink)
-                    return PcHotspotResult.Failed("手机网络还没有就绪，请稍后再试。");
-
-                TetheringCapability capability = NetworkOperatorTetheringManager.GetTetheringCapabilityFromConnectionProfile(profile);
+                var snapshot = Inspect(serial, out var target, out var control);
+                if (!snapshot.Supported) return PcHotspotResult.Failed(snapshot.Error);
+                if (enable && snapshot.CorrectUpstream) return PcHotspotResult.AlreadyActive();
+                if (!enable && snapshot.State == PcHotspotState.Off) return PcHotspotResult.AlreadyInactive();
+                if (snapshot.State != PcHotspotState.Off)
+                {
+                    var stopped = await StopAsync(control).ConfigureAwait(false);
+                    if (!stopped.Succeeded || !enable) return stopped;
+                }
+                token.ThrowIfCancellationRequested();
+                snapshot = Inspect(serial, out target, out control);
+                if (snapshot.State != PcHotspotState.Off || target == null)
+                    return PcHotspotResult.Failed("等待当前手机的 USB 网卡就绪。");
+                var capability = NetworkOperatorTetheringManager.GetTetheringCapabilityFromConnectionProfile(target);
                 if (capability != TetheringCapability.Enabled)
                     return PcHotspotResult.Failed("系统不允许开启热点：" + CapabilityName((int)capability));
-            }
+                var manager = CreateManager(target);
+                if (manager == null) return PcHotspotResult.Failed("无法使用当前手机的 USB 网卡开启热点。");
+                token.ThrowIfCancellationRequested();
+                var log = new TetherLog();
+                log.Write("hotspot start target=" + DeviceSelection.ShortSerial(serial) + " adapter=" + snapshot.TargetAdapter);
+                var started = await manager.StartTetheringAsync();
+                if (started.Status != TetheringOperationStatus.Success)
+                    return PcHotspotResult.Failed("系统未能开启热点：" + OperationStatusName(started.Status));
 
-            log.Write("hotspot command " + (enable ? "start" : "stop") + " state=" + state);
-            Stopwatch watch = Stopwatch.StartNew();
-            TetheringOperationStatus operationStatus;
-            try
-            {
-                // CsWinRT 的 IAsyncOperation 可直接 await；取消只在下面的确认循环里生效。
-                NetworkOperatorTetheringOperationResult result = enable
-                    ? await manager.StartTetheringAsync()
-                    : await manager.StopTetheringAsync();
-                operationStatus = result.Status;
-            }
-            catch (OperationCanceledException)
-            {
-                return PcHotspotResult.Stopped();
-            }
-            catch (Exception ex)
-            {
-                return PcHotspotResult.Failed((enable ? "系统未能开启热点：" : "系统未能关闭热点：") + ExceptionMessage(ex));
-            }
-            watch.Stop();
-            log.Write("hotspot command done status=" + operationStatus + " ms=" + watch.ElapsedMilliseconds);
-
-            if (operationStatus != TetheringOperationStatus.Success)
-                return PcHotspotResult.Failed((enable ? "系统未能开启热点：" : "系统未能关闭热点：") + OperationStatusName(operationStatus));
-
-            PcHotspotState wanted = enable ? PcHotspotState.On : PcHotspotState.Off;
-            DateTime deadline = DateTime.UtcNow + ConfirmWindow;
-            while (DateTime.UtcNow < deadline)
-            {
-                if (cancellationToken.IsCancellationRequested) return PcHotspotResult.Stopped();
-                try
+                var deadline = DateTime.UtcNow + ConfirmWindow;
+                while (!token.IsCancellationRequested && DateTime.UtcNow < deadline)
                 {
-                    // 每轮重建 manager：WinRT 管理器会缓存旧状态，复用它容易一直读到 InTransition。
-                    NetworkOperatorTetheringManager current = CreateManager(profile);
-                    if (current != null && StateOf(current.TetheringOperationalState) == wanted)
-                        return enable ? PcHotspotResult.Enabled() : PcHotspotResult.Disabled();
+                    var current = Read(serial);
+                    if (current.CorrectUpstream && current.PublicAdapter == snapshot.TargetAdapter)
+                    {
+                        log.Write("hotspot verified public=" + current.PublicAdapter + " (" + current.UpstreamName + ")");
+                        return PcHotspotResult.Enabled();
+                    }
+                    if (current.State == PcHotspotState.On && current.PublicAdapter.HasValue) break;
+                    await Task.Delay(400).ConfigureAwait(false);
                 }
-                catch
-                {
-                }
-                await Task.Delay(ConfirmInterval, cancellationToken).ConfigureAwait(false);
+                // 已执行 start，取消也要收尾；闸内确认已停，再让下一目标接管。
+                var cleanup = await StopAsync(target).ConfigureAwait(false);
+                if (!cleanup.Succeeded) return cleanup;
+                return PcHotspotResult.Failed("热点上游未通过核对，已关闭电脑热点。");
             }
+            catch (OperationCanceledException) { return PcHotspotResult.Stopped(); }
+            catch (Exception ex) { return PcHotspotResult.Failed(ExceptionMessage(ex)); }
+            finally { ChangeGate.Release(); }
+        }
 
-            return PcHotspotResult.Failed(enable
-                ? "系统已接受请求，但热点没有进入共享状态。"
-                : "系统已接受请求，但热点仍在运行。");
+        private async Task<PcHotspotResult> StopAsync(ConnectionProfile control)
+        {
+            var manager = CreateManager(control);
+            if (manager == null) return PcHotspotResult.Failed("无法取得热点管理器以关闭共享。");
+            var log = new TetherLog();
+            log.Write("hotspot stop profile=" + control.NetworkAdapter?.NetworkAdapterId);
+            var result = await manager.StopTetheringAsync();
+            if (result.Status != TetheringOperationStatus.Success)
+                return PcHotspotResult.Failed("系统未能关闭热点：" + OperationStatusName(result.Status));
+            var deadline = DateTime.UtcNow + ConfirmWindow;
+            do
+            {
+                if (CreateManager(control)?.TetheringOperationalState == TetheringOperationalState.Off
+                    || Read(string.Empty).State == PcHotspotState.Off)
+                    return PcHotspotResult.Disabled();
+                await Task.Delay(400).ConfigureAwait(false);
+            } while (DateTime.UtcNow < deadline);
+            return PcHotspotResult.Failed("系统已接受关闭请求，仍在等待热点停止。");
         }
 
         private static NetworkOperatorTetheringManager CreateManager(ConnectionProfile profile)
@@ -292,66 +277,6 @@ namespace AdbDeviceVitals.Services
         {
             try { return manager.GetCurrentAccessPointConfiguration().Ssid ?? string.Empty; }
             catch { return string.Empty; }
-        }
-
-        /// <summary>
-        /// 找到「手机通过 USB 共享出来的那块网卡」。不能直接用默认连接：
-        /// 默认路由可能是别的网络，那样会把错误的上游共享出去。
-        /// </summary>
-        private static Upstream FindUpstream()
-        {
-            Upstream best = null;
-            try
-            {
-                foreach (ConnectionProfile profile in NetworkInformation.GetConnectionProfiles())
-                {
-                    Guid adapterId;
-                    try { adapterId = profile.NetworkAdapter.NetworkAdapterId; }
-                    catch { continue; }
-
-                    Adapter adapter = AdapterOf(adapterId);
-                    if (!IsUsbSharedAdapter(adapter.Description)) continue;
-
-                    int level;
-                    try { level = (int)profile.GetNetworkConnectivityLevel(); }
-                    catch { level = 0; }
-
-                    Upstream candidate = new Upstream(profile, adapter.Name, level);
-                    if (best == null || candidate.Rank > best.Rank) best = candidate;
-                }
-            }
-            catch
-            {
-            }
-            return best;
-        }
-
-        private static Adapter AdapterOf(Guid adapterId)
-        {
-            try
-            {
-                foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
-                {
-                    Guid id;
-                    if (!Guid.TryParse(nic.Id, out id) || id != adapterId) continue;
-                    return new Adapter(nic.Name ?? string.Empty, nic.Description ?? string.Empty);
-                }
-            }
-            catch
-            {
-            }
-            return new Adapter(string.Empty, string.Empty);
-        }
-
-        private static bool IsUsbSharedAdapter(string description)
-        {
-            if (string.IsNullOrEmpty(description)) return false;
-            string text = description.ToLowerInvariant();
-            return text.IndexOf("ndis", StringComparison.Ordinal) >= 0
-                || text.IndexOf("rndis", StringComparison.Ordinal) >= 0
-                || text.IndexOf("ncm", StringComparison.Ordinal) >= 0
-                || text.IndexOf("usb ethernet", StringComparison.Ordinal) >= 0
-                || text.IndexOf("usb 以太网", StringComparison.Ordinal) >= 0;
         }
 
         private static PcHotspotState StateOf(TetheringOperationalState value)
@@ -402,35 +327,5 @@ namespace AdbDeviceVitals.Services
             return string.IsNullOrEmpty(current.Message) ? current.GetType().Name : current.Message;
         }
 
-        private sealed class Adapter
-        {
-            public Adapter(string name, string description)
-            {
-                Name = name ?? string.Empty;
-                Description = description ?? string.Empty;
-            }
-
-            public string Name { get; private set; }
-            public string Description { get; private set; }
-        }
-
-        private sealed class Upstream
-        {
-            public Upstream(ConnectionProfile profile, string name, int connectivityLevel)
-            {
-                Profile = profile;
-                Name = string.IsNullOrEmpty(name) ? "USB 网卡" : name;
-                ConnectivityLevel = connectivityLevel;
-            }
-
-            public ConnectionProfile Profile { get; private set; }
-            public string Name { get; private set; }
-            public int ConnectivityLevel { get; private set; }
-
-            /// <summary>有链路层地址即视为可用；InternetAccess 只是更高的优先级。</summary>
-            public bool HasLink { get { return ConnectivityLevel >= 1; } }
-
-            public int Rank { get { return ConnectivityLevel; } }
-        }
     }
 }

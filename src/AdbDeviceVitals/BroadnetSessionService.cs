@@ -576,7 +576,10 @@ namespace AdbDeviceVitals
                             ? (nameEl.GetString() ?? string.Empty) : string.Empty;
                         if (name.Length == 0) continue;
                         double high = TryGetProperty(item, "highFee", out highEl) ? Num(highEl) : 0;
-                        double bal = TryGetProperty(item, "balance", out balEl) ? Num(balEl) : 0;
+                        if (!TryGetProperty(item, "balance", out balEl) ||
+                            !double.TryParse(balEl.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double bal)
+                            || !double.IsFinite(bal)) return null;
+                        bal = Math.Max(0, bal);
                         if (high <= 0 && bal <= 0) continue;
                         // addupValue 是站点给出的「已用」（KB），实测恒等于 highFee-balance；
                         // 优先用它，缺失时退回差值，避免站点改口径后拿不到已用。
@@ -851,7 +854,7 @@ namespace AdbDeviceVitals
                             if (item.TryGetProperty("unit", out packages)) pkg.Unit = packages.GetString() ?? string.Empty;
                             double used;
                             // DOM 文本是 G/M 数值（如 "103.7"），换算回 KB 供统计差分。
-                            double factor = string.Equals(pkg.Unit, "M", StringComparison.OrdinalIgnoreCase)
+                            double factor = pkg.Unit.StartsWith("M", StringComparison.OrdinalIgnoreCase)
                                 ? 1024.0 : 1048576.0;
                             double usedKb = 0;
                             if (double.TryParse(NumText(pkg.Used), NumberStyles.Float, CultureInfo.InvariantCulture, out used)
@@ -863,8 +866,7 @@ namespace AdbDeviceVitals
                             }
                             double parsed;
                             pkg.UsedKb = usedKb;
-                            pkg.RemainKb = double.TryParse(NumText(pkg.Remain), NumberStyles.Float,
-                                CultureInfo.InvariantCulture, out parsed) ? parsed * factor : 0;
+                            pkg.RemainKb = BroadnetPackage.TryParseKb(pkg.Remain, pkg.Unit, out parsed) ? parsed : double.NaN;
                             pkg.TotalKb = double.TryParse(NumText(pkg.Total), NumberStyles.Float,
                                 CultureInfo.InvariantCulture, out parsed) ? parsed * factor : 0;
                             result.Packages.Add(pkg);

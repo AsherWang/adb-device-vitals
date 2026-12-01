@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -38,6 +39,8 @@ namespace AdbDeviceVitals
             _detector = detector;
             _existing = existing;
             bool editing = existing != null;
+            ThresholdBox.Text = (existing?.RemainingThresholdG ?? ManagedDevice.DefaultRemainingThresholdG)
+                .ToString("R", CultureInfo.CurrentCulture);
             MeteredUsbSwitch.IsChecked = existing?.MeteredOnUsb ?? true;
             AutoScreenOffSwitch.IsChecked = existing?.AutoScreenOff ?? false;
 
@@ -152,6 +155,13 @@ namespace AdbDeviceVitals
                 MessageBox.Show(this, "优先级需要是大于等于 1 的数字。", "优先级无效", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
+            if (!double.TryParse(ThresholdBox.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out double threshold)
+                || !double.IsFinite(threshold) || threshold < 1)
+            {
+                MessageBox.Show(this, "请输入至少 1 G 的剩余流量阈值。", "阈值无效", MessageBoxButton.OK, MessageBoxImage.Warning);
+                ThresholdBox.Focus();
+                return;
+            }
             int slot = ManagedDevice.AutoSlot;
             ComboBoxItem slotItem = SlotBox.SelectedItem as ComboBoxItem;
             int parsedSlot;
@@ -159,7 +169,7 @@ namespace AdbDeviceVitals
             TrafficCarrier carrier = (TrafficCarrier)Math.Max(0, Math.Min(2, CarrierBox.SelectedIndex));
 
             Result = new ManagedDevice(serial, slot, priority, carrier, MeteredUsbSwitch.IsChecked == true,
-                AutoScreenOffSwitch.IsChecked == true);
+                AutoScreenOffSwitch.IsChecked == true, threshold);
             DialogResult = true;
             Close();
         }

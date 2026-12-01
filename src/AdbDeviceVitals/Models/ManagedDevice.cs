@@ -14,8 +14,10 @@ namespace AdbDeviceVitals.Models
     public sealed class ManagedDevice
     {
         public const int AutoSlot = -1;
+        public const double DefaultRemainingThresholdG = 5;
 
-        public ManagedDevice(string serial, int slot, int priority, TrafficCarrier carrier, bool meteredOnUsb = true, bool autoScreenOff = false)
+        public ManagedDevice(string serial, int slot, int priority, TrafficCarrier carrier, bool meteredOnUsb = true, bool autoScreenOff = false,
+            double remainingThresholdG = DefaultRemainingThresholdG)
         {
             Serial = serial ?? string.Empty;
             Slot = slot < 0 ? AutoSlot : slot;
@@ -23,6 +25,8 @@ namespace AdbDeviceVitals.Models
             Carrier = carrier;
             MeteredOnUsb = meteredOnUsb;
             AutoScreenOff = autoScreenOff;
+            RemainingThresholdG = double.IsFinite(remainingThresholdG) && remainingThresholdG >= 1
+                ? remainingThresholdG : DefaultRemainingThresholdG;
         }
 
         public string Serial { get; private set; }
@@ -31,6 +35,7 @@ namespace AdbDeviceVitals.Models
         public TrafficCarrier Carrier { get; private set; }
         public bool MeteredOnUsb { get; private set; }
         public bool AutoScreenOff { get; private set; }
+        public double RemainingThresholdG { get; }
 
         public bool IsAutoSlot { get { return Slot == AutoSlot; } }
 
@@ -38,13 +43,13 @@ namespace AdbDeviceVitals.Models
 
         public ManagedDevice With(string serial, int slot, int priority, TrafficCarrier carrier)
         {
-            return new ManagedDevice(serial, slot, priority, carrier, MeteredOnUsb, AutoScreenOff);
+            return new ManagedDevice(serial, slot, priority, carrier, MeteredOnUsb, AutoScreenOff, RemainingThresholdG);
         }
     }
 
     /// <summary>
     /// 受管设备列表的编解码与旧配置迁移。
-    /// 每条记录格式：serial|slot|priority|carrier[|meteredOnUsb[|autoScreenOff]]
+    /// 每条记录格式：serial|slot|priority|carrier[|meteredOnUsb[|autoScreenOff[|remainingThresholdG]]]
     /// 旧版本没有这个字段，用 DevicePriority（顺序）+ TargetDeviceSerial + CarrierByDevice 还原。
     /// </summary>
     public static class ManagedDeviceStore
@@ -82,8 +87,11 @@ namespace AdbDeviceVitals.Models
                     if (string.Equals(existing.Serial, serial, StringComparison.OrdinalIgnoreCase)) { duplicate = true; break; }
                 if (duplicate) continue;
 
+                double threshold = ManagedDevice.DefaultRemainingThresholdG;
+                if (fields.Length > 6 && double.TryParse(fields[6], NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out double savedThreshold)) threshold = savedThreshold;
                 result.Add(new ManagedDevice(serial, slot, priority, carrier, fields.Length < 5 || fields[4].Trim() != "0",
-                    fields.Length >= 6 && fields[5].Trim() == "1"));
+                    fields.Length >= 6 && fields[5].Trim() == "1", threshold));
                 fallbackPriority = Math.Max(fallbackPriority, priority);
             }
             Sort(result);
@@ -108,8 +116,10 @@ namespace AdbDeviceVitals.Models
                     .Append(device.Slot.ToString(CultureInfo.InvariantCulture)).Append('|')
                     .Append(device.Priority.ToString(CultureInfo.InvariantCulture)).Append('|')
                     .Append(((int)device.Carrier).ToString(CultureInfo.InvariantCulture));
-                if (!device.MeteredOnUsb || device.AutoScreenOff) text.Append(device.MeteredOnUsb ? "|1" : "|0");
-                if (device.AutoScreenOff) text.Append("|1");
+                bool writeThreshold = device.RemainingThresholdG != ManagedDevice.DefaultRemainingThresholdG;
+                if (!device.MeteredOnUsb || device.AutoScreenOff || writeThreshold) text.Append(device.MeteredOnUsb ? "|1" : "|0");
+                if (device.AutoScreenOff || writeThreshold) text.Append(device.AutoScreenOff ? "|1" : "|0");
+                if (writeThreshold) text.Append('|').Append(device.RemainingThresholdG.ToString("R", CultureInfo.InvariantCulture));
             }
             return text.ToString();
         }

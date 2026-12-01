@@ -83,6 +83,28 @@ namespace AdbDeviceVitals.Services
             @"""schema""\s*:\s*(?<value>\d+)",
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
+        // 旧设备记录在阈值后追加了手机号和短信登录开关。只更新这些记录，保留其余配置原文。
+        internal static string RemoveLegacyLoginFields(string json)
+        {
+            return StringPair.Replace(json, match =>
+            {
+                if (!string.Equals(match.Groups["key"].Value, "ManagedDevices", StringComparison.OrdinalIgnoreCase))
+                    return match.Value;
+                Group value = match.Groups["value"];
+                string[] records = Unescape(value.Value).Split(';');
+                bool changed = false;
+                for (int i = 0; i < records.Length; i++)
+                {
+                    string[] fields = records[i].Split('|');
+                    if (fields.Length != 8 && fields.Length != 9) continue;
+                    records[i] = string.Join("|", fields, 0, 7);
+                    changed = true;
+                }
+                return changed ? match.Value.Substring(0, value.Index - match.Index)
+                    + Escape(string.Join(";", records)) + "\"" : match.Value;
+            });
+        }
+
         public static SettingsData Parse(string text)
         {
             SettingsData data = new SettingsData();

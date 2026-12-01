@@ -2,10 +2,9 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-        xmlns:controls="clr-namespace:AdbDeviceVitals.Controls"
         Title="ADB Device Vitals"
-        Width="960" Height="780"
-        MinWidth="820" MinHeight="620"
+        Width="960" Height="456"
+        MinWidth="820" MinHeight="430"
         WindowStartupLocation="CenterScreen"
         ExtendsContentIntoTitleBar="True"
         WindowBackdropType="Mica"
@@ -150,13 +149,6 @@
                         </Grid>
                     </ui:Card>
                 </UniformGrid>
-
-                <ui:Card Margin="5,6,5,0">
-                    <StackPanel Margin="16,8">
-                        <TextBlock Text="温度 / 信号历史" FontSize="14" FontWeight="SemiBold" />
-                        <controls:HistoryChart x:Name="Chart" Height="108" Margin="0,4,0,0" />
-                    </StackPanel>
-                </ui:Card>
 
                 <ui:Card Margin="5,6,5,0">
                     <Grid Margin="16,5">
