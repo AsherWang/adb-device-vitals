@@ -62,59 +62,22 @@
                     </Style>
                 </Border.Resources>
                 <StackPanel x:Name="Nav">
-                    <RadioButton Content="常规" Tag="0" GroupName="SettingsNav" IsChecked="True"
+                    <RadioButton x:Name="NavDevices" Content="ADB 与设备" IsChecked="True" Tag="1" GroupName="SettingsNav"
                                  Style="{StaticResource SettingsNavItem}" Click="NavItem_Click" />
-                    <RadioButton x:Name="NavDevices" Content="ADB 与设备" Tag="1" GroupName="SettingsNav"
-                                 Style="{StaticResource SettingsNavItem}" Click="NavItem_Click" />
-                    <RadioButton Content="自动化" Tag="2" GroupName="SettingsNav"
+                    <RadioButton x:Name="NavAutomation" Content="自动化" Tag="2" GroupName="SettingsNav"
                                  Style="{StaticResource SettingsNavItem}" Click="NavItem_Click" />
                     <RadioButton Content="短信与通知" Tag="3" GroupName="SettingsNav"
                                  Style="{StaticResource SettingsNavItem}" Click="NavItem_Click" />
                     <RadioButton x:Name="NavAnomalies" Content="异常日志" Tag="5" GroupName="SettingsNav"
                                  Style="{StaticResource SettingsNavItem}" Click="NavItem_Click" />
-                    <RadioButton Content="关于" Tag="4" GroupName="SettingsNav"
+                    <RadioButton x:Name="NavAbout" Content="关于" Tag="4" GroupName="SettingsNav"
                                  Style="{StaticResource SettingsNavItem}" Click="NavItem_Click" />
                 </StackPanel>
             </Border>
 
             <ScrollViewer x:Name="SettingsPages" Grid.Column="1" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
                 <Grid Margin="26,16,26,24">
-                    <StackPanel x:Name="Page0" Visibility="Visible">
-                        <TextBlock Text="常规" FontSize="26" FontWeight="SemiBold" />
-                        <TextBlock Text="启动行为与版本更新" FontSize="12" Opacity="0.65" Margin="0,4,0,20" />
-
-                        <TextBlock Text="启动" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
-                        <ui:Card Margin="0,0,0,20">
-                            <Grid Margin="16,14">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                    <TextBlock Text="开机自启动" FontSize="14" />
-                                    <TextBlock Text="登录 Windows 后在托盘中运行" FontSize="12" Opacity="0.62" Margin="0,3,0,0" />
-                                </StackPanel>
-                                <ui:ToggleSwitch Grid.Column="1" x:Name="RunAtStartupSwitch" VerticalAlignment="Center" />
-                            </Grid>
-                        </ui:Card>
-
-                        <TextBlock Text="版本" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
-                        <ui:Card>
-                            <Grid Margin="16,14">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                    <TextBlock x:Name="VersionText" Text="当前版本 —" FontSize="14" />
-                                    <TextBlock Text="检查 GitHub 上的最新发布版本" FontSize="12" Opacity="0.62" Margin="0,3,0,0" />
-                                </StackPanel>
-                                <Button Grid.Column="1" x:Name="CheckUpdatesButton" Content="检查更新" Padding="16,7" Click="CheckUpdatesButton_Click" />
-                            </Grid>
-                        </ui:Card>
-                    </StackPanel>
-
-                    <StackPanel x:Name="Page1" Visibility="Collapsed">
+                    <StackPanel x:Name="Page1" Visibility="Visible">
                         <TextBlock Text="ADB 与设备" FontSize="26" FontWeight="SemiBold" />
 
                         <TextBlock Text="ADB 目录" FontSize="15" FontWeight="SemiBold" Margin="0,20,0,10" />
@@ -174,8 +137,19 @@
                     </StackPanel>
 
                     <StackPanel x:Name="Page2" Visibility="Collapsed">
-                        <TextBlock Text="自动化" FontSize="26" FontWeight="SemiBold" />
-                        <TextBlock Text="USB 网络共享、掉线恢复与电脑热点" FontSize="12" Opacity="0.65" Margin="0,4,0,20" />
+                        <TextBlock Text="自动化" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,16" />
+
+                        <TextBlock Text="启动" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
+                        <ui:Card Margin="0,0,0,20">
+                            <Grid Margin="16,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="开机自启动" FontSize="14" VerticalAlignment="Center" />
+                                <ui:ToggleSwitch Grid.Column="1" x:Name="RunAtStartupSwitch" VerticalAlignment="Center" />
+                            </Grid>
+                        </ui:Card>
 
                         <TextBlock Text="USB 网络共享" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
                         <ui:Card Margin="0,0,0,20">
@@ -185,10 +159,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                        <TextBlock Text="启动后自动开启 USB 网络共享" FontSize="14" />
-                                        <TextBlock Text="设备就绪后自动切换到 RNDIS" FontSize="12" Opacity="0.62" Margin="0,3,0,0" />
-                                    </StackPanel>
+                                    <TextBlock Text="启动后自动开启 USB 网络共享" FontSize="14" VerticalAlignment="Center" />
                                     <ui:ToggleSwitch Grid.Column="1" x:Name="AutoEnableUsbTetheringSwitch" VerticalAlignment="Center" Margin="16,0,0,0" />
                                 </Grid>
                                 <Rectangle Height="1" Fill="#14000000" Margin="-16,8" />
@@ -197,9 +168,20 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                        <TextBlock Text="断开后自动重新开启" FontSize="14" />
-                                        <TextBlock Text="共享断开时重新开启。受管手机共享已开启时也检查电脑联网，连续失败后尝试恢复或切换备用设备。" TextWrapping="Wrap" FontSize="12" Opacity="0.62" Margin="0,3,0,0" />
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="断开后自动重新开启" FontSize="14" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="UsbRecoveryInfo" FontSize="14" Opacity="0.7"
+                                                   Margin="4,0,0,0" Padding="4" VerticalAlignment="Center" Background="Transparent"
+                                                   Focusable="True" Cursor="Help" AutomationProperties.Name="自动恢复说明"
+                                                   ToolTipService.ShowsToolTipOnKeyboardFocus="True">
+                                            <TextBlock.ToolTip>
+                                                <ToolTip>
+                                                    <TextBlock FontFamily="Microsoft YaHei UI" MaxWidth="280" TextWrapping="Wrap"
+                                                               Text="共享断开时重新开启。受管手机已开启共享时，程序也会检查电脑能否联网。连续检测失败后，尝试恢复连接或切换到备用设备。" />
+                                                </ToolTip>
+                                            </TextBlock.ToolTip>
+                                            <Run Text="&#xE946;" FontFamily="Segoe MDL2 Assets" />
+                                        </TextBlock>
                                     </StackPanel>
                                     <ui:ToggleSwitch Grid.Column="1" x:Name="AutoRecoverUsbTetheringSwitch" VerticalAlignment="Center" Margin="16,0,0,0" />
                                 </Grid>
@@ -209,10 +191,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                        <TextBlock Text="启动后自动开启电脑热点" FontSize="14" />
-                                        <TextBlock Text="把手机网络通过 Wi-Fi 转发给其他设备" FontSize="12" Opacity="0.62" Margin="0,3,0,0" />
-                                    </StackPanel>
+                                    <TextBlock Text="启动后自动开启电脑热点" FontSize="14" VerticalAlignment="Center" />
                                     <ui:ToggleSwitch Grid.Column="1" x:Name="AutoStartPcHotspotSwitch" VerticalAlignment="Center" Margin="16,0,0,0" />
                                 </Grid>
                             </StackPanel>
@@ -267,7 +246,17 @@
                         <TextBlock Text="ADB Device Vitals" FontSize="12" Opacity="0.65" Margin="0,4,0,20" />
                         <ui:Card>
                             <StackPanel Margin="16,14">
-                                <TextBlock x:Name="AboutVersionText" Text="版本 —" FontSize="14" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="AboutVersionText" Text="当前版本 —" FontSize="14" />
+                                        <TextBlock Text="检查 GitHub 上的最新发布版本" FontSize="12" Opacity="0.62" Margin="0,3,0,0" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" x:Name="CheckUpdatesButton" Content="检查更新" Padding="16,7" Click="CheckUpdatesButton_Click" />
+                                </Grid>
                                 <TextBlock Text="通过本机 ADB 读取手机状态，不上传任何数据。" FontSize="12" Opacity="0.62" Margin="0,10,0,0" TextWrapping="Wrap" />
                                 <TextBlock x:Name="AboutConfigPathText" Text="" FontSize="12" Opacity="0.62" Margin="0,8,0,0" TextWrapping="Wrap" />
                                 <TextBlock Text="日志与 CSV 位于 %LOCALAPPDATA%\AdbDeviceVitals\logs" FontSize="12" Opacity="0.62" Margin="0,8,0,0" TextWrapping="Wrap" />

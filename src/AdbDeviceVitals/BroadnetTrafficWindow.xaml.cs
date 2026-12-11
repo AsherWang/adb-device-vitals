@@ -21,11 +21,14 @@ namespace AdbDeviceVitals
         private readonly CarrierDetector _detector;
         private readonly CancellationTokenSource _closed = new();
 
-        public BroadnetTrafficWindow(Action<TrafficCarrier> refresh, CarrierDetector detector = null)
+        public BroadnetTrafficWindow(Action<TrafficCarrier> refresh, CarrierDetector detector = null,
+            Action<TrafficCarrier> login = null)
         {
             InitializeComponent();
             _refresh = refresh;
             _detector = detector;
+            BroadnetPanel.LoginButton.Click += delegate { login?.Invoke(TrafficCarrier.Broadnet); };
+            TelecomPanel.LoginButton.Click += delegate { login?.Invoke(TrafficCarrier.Telecom); };
             BroadnetPanel.AppUsageButton.Click += Usage_Click;
             TelecomPanel.AppUsageButton.Click += Usage_Click;
             Closed += delegate { _closed.Cancel(); };
@@ -76,6 +79,13 @@ namespace AdbDeviceVitals
             finally { SetUsageButtonsEnabled(true); }
         }
 
+        internal void SetHistories(TrafficSessionHistory broadnet, TrafficSessionHistory telecom)
+        {
+            BroadnetPanel.SetHistory(broadnet);
+            TelecomPanel.SetHistory(telecom);
+            Closed += delegate { BroadnetPanel.SetHistory(null); TelecomPanel.SetHistory(null); };
+        }
+
         private async Task OpenUsageAsync(UsbTetherAdapter adapter)
         {
             try
@@ -102,8 +112,6 @@ namespace AdbDeviceVitals
         {
             BroadnetTab.Header = string.IsNullOrEmpty(broadnet) ? "中国广电" : broadnet;
             TelecomTab.Header = string.IsNullOrEmpty(telecom) ? "中国电信" : telecom;
-            BroadnetPanel.SetCarrier(BroadnetTab.Header.ToString());
-            TelecomPanel.SetCarrier(TelecomTab.Header.ToString());
         }
 
         /// <summary>打开时默认选中当前设备对应的运营商 tab。</summary>
@@ -118,9 +126,16 @@ namespace AdbDeviceVitals
         }
 
         /// <summary>填充某个运营商 tab 的数据。null traffic 表示清空该 tab。</summary>
-        internal void Apply(TrafficCarrier carrier, BroadnetTraffic traffic, UsageStats stats)
+        internal void Apply(TrafficCarrier carrier, BroadnetTraffic traffic, UsageStats stats,
+            ICarrierTrafficService service)
         {
-            PanelFor(carrier).Apply(traffic, stats);
+            var panel = PanelFor(carrier);
+            var runs = service.History.Runs;
+            var latest = runs.Count > 0 ? runs[0] : null;
+            bool expired = service.LastAttemptExpired || latest?.ExpiredAt != null;
+            panel.SetQueryStatus(CarrierMapping.DisplayName(carrier), service.IsLoggedIn, expired,
+                traffic != null, latest?.Failures > 0);
+            panel.Apply(service.IsLoggedIn ? traffic : null, stats);
         }
 
         private TrafficCarrierPanel PanelFor(TrafficCarrier carrier)

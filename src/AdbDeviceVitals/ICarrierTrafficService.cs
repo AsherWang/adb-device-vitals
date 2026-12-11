@@ -17,6 +17,7 @@ namespace AdbDeviceVitals
         string Status { get; }
         bool HasSnapshot { get; }
         bool LastAttemptExpired { get; }
+        TrafficSessionHistory History { get; }
 
         Task<bool> EnsureLoggedInAsync();
         Task<bool> EnsureLoggedInSerializedAsync();

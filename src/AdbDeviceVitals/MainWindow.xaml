@@ -40,20 +40,19 @@
                 <!-- UniformGrid 等分三格；每张卡片再显式 Stretch，避免控件默认对齐让内容少的卡片收缩。
                      MinHeight=132 固定首行卡片高度，不受卡片内容多少影响；读数块由 Center 自动保持垂直居中。 -->
                 <UniformGrid Columns="3" Rows="1">
-                    <!-- 原「蜂窝网络」+「网速」两卡合并：信号结论与上下行速率都在这一张卡上，
-                         型号 / 运营商 / RSRP / 共享明细等仍收进 hover 出现的 ⓘ 详情弹窗。 -->
+                    <!-- 当前设备与运营商、信号和上下行速率。 -->
                     <ui:Card x:Name="NetworkCard" Margin="5" Padding="0" MinHeight="132"
                              HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                              HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
                              MouseEnter="NetworkCard_MouseEnter" MouseLeave="NetworkCard_MouseLeave">
                         <Grid>
-                            <StackPanel Margin="10" HorizontalAlignment="Stretch" VerticalAlignment="Top"
-                                        Orientation="Horizontal">
-                                <TextBlock Text="蜂窝网络" FontSize="12" Opacity="0.62" />
-                                <TextBlock x:Name="SignalSourceText" Text="" FontSize="12" Opacity="0.62"
-                                           Margin="6,0,0,0" TextTrimming="CharacterEllipsis" />
-                            </StackPanel>
-                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock x:Name="NetworkDeviceHeader" Text="等待设备" FontSize="12" Opacity="0.62"
+                                       Margin="10,10,36,0" VerticalAlignment="Top" TextTrimming="CharacterEllipsis" />
+                            <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                     <Border x:Name="SignalBar1" Width="7" Height="6" CornerRadius="1" Margin="0,0,3,0"
                                             VerticalAlignment="Bottom" Background="#FFD2D2D2" />
@@ -94,21 +93,31 @@
                              Cursor="Hand" MouseLeftButtonUp="BroadnetCard_Click"
                              MouseEnter="BroadnetCard_MouseEnter" MouseLeave="BroadnetCard_MouseLeave">
                         <Grid>
-                            <StackPanel Margin="10" HorizontalAlignment="Stretch" VerticalAlignment="Top"
-                                        Orientation="Horizontal">
-                                <TextBlock Text="剩余流量" FontSize="12" Opacity="0.62" />
-                                <TextBlock x:Name="BroadnetCarrierValue" Text="" FontSize="12" Opacity="0.62"
-                                           Margin="6,0,0,0" TextTrimming="CharacterEllipsis" />
-                            </StackPanel>
-                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <TextBlock x:Name="BroadnetRemainValue" Text="点击查询" FontSize="23" FontWeight="SemiBold"
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="剩余流量" FontSize="12" Opacity="0.62" VerticalAlignment="Top"
+                                       Margin="10,10,36,0" />
+                            <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock x:Name="BroadnetRemainValue" Text="暂无余量数据" FontSize="23" FontWeight="SemiBold"
                                            HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                <TextBlock x:Name="BroadnetBalanceValue" Text="设置设备运营商后查询" FontSize="13" Opacity="0.72"
+                                <TextBlock x:Name="BroadnetBalanceValue" Text="点击查看详情" FontSize="13" Opacity="0.72"
                                            HorizontalAlignment="Center" Margin="0,4,0,0"
                                            TextTrimming="CharacterEllipsis" />
                                 <TextBlock x:Name="BroadnetUsedValue" Text="" FontSize="12" Opacity="0.62"
                                            HorizontalAlignment="Center" Margin="0,3,0,0"
-                                           TextTrimming="CharacterEllipsis" />
+                                           TextTrimming="CharacterEllipsis">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Style.Triggers>
+                                                <Trigger Property="Text" Value="">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                             </StackPanel>
                             <Border x:Name="BroadnetInfoButton" Width="20" Height="20"
                                     CornerRadius="10" BorderThickness="1" BorderBrush="#FF8A8A8A"

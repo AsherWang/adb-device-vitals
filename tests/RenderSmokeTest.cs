@@ -112,10 +112,21 @@ internal static class RenderSmokeTest
                 DateTime.Now
             });
 
-        System.Windows.Controls.TextBlock signalSource = NamedElement(window, "SignalSourceText")
+        System.Windows.Controls.TextBlock deviceHeader = NamedElement(window, "NetworkDeviceHeader")
             as System.Windows.Controls.TextBlock;
-        if (signalSource == null || signalSource.Text.IndexOf("流量卡", StringComparison.Ordinal) < 0)
-            throw new InvalidOperationException("Signal card should mark the active data SIM.");
+        if (deviceHeader?.Text != "M2102K1AC · 中国广电")
+            throw new InvalidOperationException("Network card should identify the current phone and carrier.");
+        var otherPhone = sample.Copy();
+        otherPhone.DeviceSerial = "device-b";
+        otherPhone.DeviceModel = "NX789J";
+        otherPhone.OperatorName = "中国电信";
+        update.Invoke(window, new object[] { otherPhone });
+        if (deviceHeader.Text != "NX789J · 中国电信")
+            throw new InvalidOperationException("Network card should follow device switches.");
+        update.Invoke(window, new object[] { new DeviceSnapshot() });
+        if (deviceHeader.Text != "设备未连接")
+            throw new InvalidOperationException("Disconnected card retained a stale device.");
+        update.Invoke(window, new object[] { sample });
 
         // 第三张卡片只留电量 + 温度两个结论，供电 / 电压 / 容量等旧控件必须只在 ⓘ 弹窗里。
         System.Windows.Controls.TextBlock battery = NamedElement(window, "CardBatteryValue") as System.Windows.Controls.TextBlock;
@@ -141,13 +152,11 @@ internal static class RenderSmokeTest
             as System.Windows.Controls.TextBlock;
         if (balance == null || !balance.Text.Contains("话费"))
             throw new InvalidOperationException("Broadnet card should show phone balance.");
-        System.Windows.Controls.TextBlock carrierLabel = NamedElement(window, "BroadnetCarrierValue")
-            as System.Windows.Controls.TextBlock;
-        if (carrierLabel == null) throw new MissingFieldException("BroadnetCarrierValue");
-        carrierLabel.Text = "· 中国广电";
         System.Windows.Controls.TextBlock used = NamedElement(window, "BroadnetUsedValue")
             as System.Windows.Controls.TextBlock;
         if (used == null) throw new MissingFieldException("BroadnetUsedValue");
+        if (used.Visibility != Visibility.Collapsed)
+            throw new InvalidOperationException("An empty usage row must not offset the centered readings.");
         used.Text = "本月已用 120.2 G";
         if (used.Text.IndexOf("已用", StringComparison.Ordinal) < 0)
             throw new InvalidOperationException("Broadnet card should show monthly used traffic.");
@@ -166,6 +175,15 @@ internal static class RenderSmokeTest
 
         // 真实按下 Alt 并保持，复现用户反馈的「顶部黑条」；截图后逐像素检查客户区第一行。
         if (_args.Length > 5) VerifyAltKey(window, _args[5]);
+        var detailsClick = new System.Windows.Input.MouseButtonEventArgs(
+            System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
+            { RoutedEvent = System.Windows.Input.Mouse.MouseUpEvent };
+        NamedElement(window, "BroadnetInfoButton").RaiseEvent(detailsClick);
+        var details = System.Linq.Enumerable.Single(System.Linq.Enumerable.OfType<BroadnetTrafficWindow>(
+            Application.Current.Windows));
+        if (!detailsClick.Handled || !details.IsVisible)
+            throw new InvalidOperationException("Details click must stop at the info icon.");
+        details.Close();
     }
 
     private static UIElement NamedElement(object target, string name)
@@ -325,8 +343,47 @@ internal static class RenderSmokeTest
     private static void RenderSettings(string path)
     {
         // 传 null ADB：Loaded 里只显示「未检测到 ADB」，不会真的启动 adb.exe。
-        SettingsWindow window = Prepare(new SettingsWindow(null, delegate { return Task.CompletedTask; }));
+        bool checkedUpdates = false;
+        SettingsWindow window = Prepare(new SettingsWindow(null, delegate { checkedUpdates = true; return Task.CompletedTask; }));
+        var devices = (System.Windows.Controls.RadioButton)NamedElement(window, "NavDevices");
+        if (devices.IsChecked != true || !NamedElement(window, "AdbDirectoryBox").IsVisible)
+            throw new InvalidOperationException("Settings should open on ADB and devices.");
+        void OpenPage(string name)
+        {
+            var tab = (System.Windows.Controls.RadioButton)NamedElement(window, name);
+            tab.IsChecked = true;
+            tab.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            window.UpdateLayout();
+            DoEvents();
+        }
+        OpenPage("NavAutomation");
+        if (!NamedElement(window, "RunAtStartupSwitch").IsVisible)
+            throw new InvalidOperationException("Startup setting missing from automation.");
         Save(window, path);
+        var info = (System.Windows.Controls.TextBlock)NamedElement(window, "UsbRecoveryInfo");
+        var tip = (System.Windows.Controls.ToolTip)info.ToolTip;
+        tip.PlacementTarget = info;
+        tip.IsOpen = true;
+        try
+        {
+            var message = (System.Windows.Controls.TextBlock)tip.Content;
+            var face = new Typeface(message.FontFamily, message.FontStyle, message.FontWeight, message.FontStretch);
+            if (!face.TryGetGlyphTypeface(out var glyphs) || !glyphs.CharacterToGlyphMap.ContainsKey('共'))
+                throw new InvalidOperationException("USB recovery tooltip font cannot display its Chinese text.");
+            tip.UpdateLayout();
+            var popupRoot = (FrameworkElement)PresentationSource.FromVisual(tip).RootVisual;
+            SaveOffscreen(popupRoot, Path.Combine(Path.GetDirectoryName(path), "wpf-recovery-tooltip.png"));
+        }
+        finally
+        {
+            tip.IsOpen = false;
+        }
+        OpenPage("NavAbout");
+        var checkButton = NamedElement(window, "CheckUpdatesButton");
+        if (!checkButton.IsVisible || !NamedElement(window, "AboutVersionText").IsVisible)
+            throw new InvalidOperationException("Version or update action missing from About.");
+        checkButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (!checkedUpdates) throw new InvalidOperationException("Update callback was not invoked.");
     }
 
     private static void RenderAnomalies(string path)
@@ -477,15 +534,15 @@ internal static class RenderSmokeTest
     /// <summary>套餐详情窗：两个运营商 tab 各注入样例数据，强制 DataTemplate 绑定与自绘控件渲染。</summary>
     private static void RenderBroadnetDetails(string path)
     {
-        BroadnetTrafficWindow window = Prepare(new BroadnetTrafficWindow(null));
-        // 字段顺序：name|remain|unit|total|used
-        string rowsBroadnet = "当月套餐|58.3|G|162|103.7\n"
-                    + "上月结转|0|G|91.9|91.9\n"
-                    + "赠送流量|12.1|G|20|7.9";
-        string rowsTelecom = "通用流量|138.62|G|155|16.38\n"
-                    + "专用流量|4.47|G|31.32|26.85";
-        double[] hourly = new double[24];
-        hourly[9] = 1.2; hourly[12] = 4.5; hourly[20] = 2.3;
+        TrafficCarrier refreshed = TrafficCarrier.None, login = TrafficCarrier.None;
+        BroadnetTrafficWindow window = Prepare(new BroadnetTrafficWindow(c => refreshed = c, null, c => login = c));
+        const double kbPerG = 1048576;
+        var broadnetTraffic = new BroadnetTraffic { Balance = "57.48", MonthlySpend = "8.42", MonthlyUsedKb = 39.88 * kbPerG };
+        broadnetTraffic.Packages.Add(new BroadnetPackage { RemainKb = 30 * kbPerG });
+        broadnetTraffic.Packages.Add(new BroadnetPackage { RemainKb = 122.12 * kbPerG });
+        var telecomTraffic = new BroadnetTraffic { Balance = "56.12", MonthlySpend = "9.10", MonthlyUsedKb = 43.23 * kbPerG };
+        telecomTraffic.Packages.Add(new BroadnetPackage { RemainKb = 138.62 * kbPerG });
+        telecomTraffic.Packages.Add(new BroadnetPackage { RemainKb = 4.47 * kbPerG });
 
         // 强制两个 tab 都实例化（未选中的 TabItem 内容延迟加载）。
         System.Windows.Controls.TabControl tabs =
@@ -493,57 +550,147 @@ internal static class RenderSmokeTest
         if (tabs == null) throw new InvalidOperationException("Carrier tabs missing.");
         tabs.SelectedIndex = 0; window.UpdateLayout();
         tabs.SelectedIndex = 1; window.UpdateLayout();
+        var telecom = NamedElement(window, "TelecomPanel");
+        var setStatus = telecom.GetType().GetMethod("SetQueryStatus", BindingFlags.Instance | BindingFlags.NonPublic);
+        setStatus.Invoke(telecom, new object[] { "中国电信", false, true, false, true });
+        var loginButton = NamedElement(telecom, "LoginButton");
+        var status = (System.Windows.Controls.TextBlock)NamedElement(telecom, "SummaryText");
+        if (!loginButton.IsVisible || !status.Text.Contains("无法获取套餐余量"))
+            throw new InvalidOperationException("Expired carrier needs an inline status and login button.");
+        var click = System.Windows.Controls.Primitives.ButtonBase.ClickEvent;
+        NamedElement(window, "RefreshButton").RaiseEvent(new RoutedEventArgs(click));
+        if (refreshed != TrafficCarrier.Telecom || login != TrafficCarrier.None)
+            throw new InvalidOperationException("Refreshing expired carrier must not request login.");
+        loginButton.RaiseEvent(new RoutedEventArgs(click));
+        if (login != TrafficCarrier.Telecom) throw new InvalidOperationException("Wrong carrier for manual login.");
+        setStatus.Invoke(telecom, new object[] { "中国电信", true, false, true, false });
+        if (NamedElement(telecom, "QueryNotice").Visibility != Visibility.Collapsed)
+            throw new InvalidOperationException("A successful reading should collapse the whole notice row.");
         tabs.SelectedIndex = 0; window.UpdateLayout();
 
         // 广电 tab
         object broadnetPanel = NamedElement(window, "BroadnetPanel");
-        FillCarrierPanel(broadnetPanel, "138****0000", "83.47", "16.43", "123.14 G", rowsBroadnet,
-            3.4, 8.0, 1.6, hourly, 144, true);
+        FillCarrierPanel(broadnetPanel, broadnetTraffic,
+            3.4, 8.0, 1.6);
         // 电信 tab
         object telecomPanel = NamedElement(window, "TelecomPanel");
-        FillCarrierPanel(telecomPanel, "139****0000", "56.12", "9.10", "43.23", rowsTelecom,
-            0.07, 0.61, 0.3, hourly, 22, false);
+        FillCarrierPanel(telecomPanel, telecomTraffic,
+            0.07, 0.61, 0.3);
 
         window.UpdateLayout();
         Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.Render, new Action(delegate { }));
 
-        System.Windows.Controls.ItemsControl list =
-            NamedElement(broadnetPanel, "PackageList") as System.Windows.Controls.ItemsControl;
-        if (list == null || list.Items.Count != 3)
-            throw new InvalidOperationException("Broadnet tab should bind 3 package rows.");
-        System.Windows.Controls.ItemsControl list2 =
-            NamedElement(telecomPanel, "PackageList") as System.Windows.Controls.ItemsControl;
-        if (list2 == null || list2.Items.Count != 2)
-            throw new InvalidOperationException("Telecom tab should bind 2 package rows.");
+        if (((System.Windows.Controls.TextBlock)NamedElement(broadnetPanel, "RemainingText")).Text != "152.12 G"
+            || ((System.Windows.Controls.TextBlock)NamedElement(telecomPanel, "RemainingText")).Text != "143.09 G")
+            throw new InvalidOperationException("Each carrier must show its combined remaining traffic in G.");
         System.Windows.Controls.TextBlock used =
             NamedElement(broadnetPanel, "UsedText") as System.Windows.Controls.TextBlock;
-        if (used == null || used.Text != "123.14 G")
+        if (used == null || used.Text != "39.88 G")
             throw new InvalidOperationException("Broadnet tab should show monthly used traffic.");
         System.Windows.Controls.TextBlock used2 =
             NamedElement(telecomPanel, "UsedText") as System.Windows.Controls.TextBlock;
-        if (used2 == null || used2.Text != "43.23")
+        if (used2 == null || used2.Text != "43.23 G")
             throw new InvalidOperationException("Telecom tab should show its own monthly used traffic.");
         System.Windows.Controls.TextBlock today =
             NamedElement(broadnetPanel, "UsageTodayText") as System.Windows.Controls.TextBlock;
         if (today == null || today.Text != "3.4 G")
             throw new InvalidOperationException("Broadnet tab should show today's usage.");
+        VerifySessionHistory(window, broadnetPanel);
         Save(window, path);
+        VerifyMonthlyChart(window, broadnetPanel, path);
+    }
+
+    private static void VerifyMonthlyChart(Window window, object panel, string path)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            File.WriteAllText(Path.Combine(dir.FullName, "2026-12.jsonl"), """
+                {"t":"2026-12-02T19:00:00","u":10485760,"p":[{"n":"套餐","u":10485760}],"allowanceG":100}
+                {"t":"2026-12-08T19:00:00","u":29360128,"p":[{"n":"套餐","u":29360128}]}
+                {"t":"2026-12-13T19:00:00","u":33554432,"p":[{"n":"套餐","u":33554432}],"remainingG":68}
+                """);
+            var type = typeof(MainWindow).Assembly.GetType("AdbDeviceVitals.Services.BroadnetUsageStore", true);
+            var store = Activator.CreateInstance(type, dir.FullName);
+            var now = new DateTime(2026, 12, 14);
+            var samples = type.GetMethod("ReadCurrentMonth", BindingFlags.NonPublic | BindingFlags.Instance)
+                .Invoke(store, new object[] { now });
+            var stats = type.GetMethod("Analyze", BindingFlags.NonPublic | BindingFlags.Static)
+                .Invoke(null, new object[] { samples, now });
+            panel.GetType().GetMethod("ApplyUsageCore", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(panel, new[] { stats });
+            var chart = (FrameworkElement)NamedElement(panel, "MonthlyChart");
+            chart.BringIntoView();
+            Save(window, Path.Combine(Path.GetDirectoryName(path), "wpf-monthly-usage.png"));
+        }
+        finally { dir.Delete(true); }
+    }
+
+    private static void VerifySessionHistory(Window window, object panel)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var type = typeof(MainWindow).Assembly.GetType("AdbDeviceVitals.Services.TrafficSessionHistory", true);
+            var history = Activator.CreateInstance(type, Path.Combine(dir.FullName, "history.json"),
+                (Action<string>)Console.Error.WriteLine);
+            panel.GetType().GetMethod("SetHistory", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(panel, new[] { history });
+            var record = type.GetMethod("Record");
+            var start = DateTimeOffset.UtcNow.AddHours(-2);
+            record.Invoke(history, new object[] { true, start });
+            record.Invoke(history, new object[] { true, start.AddHours(2) });
+            var list = (System.Windows.Controls.ItemsControl)NamedElement(panel, "SessionList");
+            var toggle = (System.Windows.Controls.Primitives.ToggleButton)NamedElement(panel, "SessionHistoryToggle");
+            var body = NamedElement(panel, "SessionHistoryBody");
+            window.UpdateLayout();
+            if (toggle.IsChecked != false || body.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("Session history must start collapsed even after new samples.");
+            toggle.IsChecked = true;
+            window.UpdateLayout();
+            if (!body.IsVisible || list.Items.Count != 1 || list.ItemContainerGenerator.ContainerFromIndex(0) == null)
+                throw new InvalidOperationException("Missing rendered session history row.");
+            var container = (DependencyObject)list.ItemContainerGenerator.ContainerFromIndex(0);
+            var method = FindChild<System.Windows.Controls.ComboBox>(container);
+            method.SelectedValue = "短信验证码";
+            record.Invoke(history, new object[] { false, start.AddHours(2).AddMinutes(10) });
+            window.UpdateLayout();
+            container = list.ItemContainerGenerator.ContainerFromIndex(0);
+            if (!Equals(FindChild<System.Windows.Controls.ComboBox>(container).SelectedValue, "短信验证码")
+                || !FindChild<System.Windows.Controls.TextBlock>(container).Text.Contains("连续失败 1/3"))
+                throw new InvalidOperationException("Session row did not retain the method and show the latest failure.");
+            toggle.IsChecked = false;
+            window.UpdateLayout();
+            if (body.Visibility != Visibility.Collapsed || list.Items.Count != 1)
+                throw new InvalidOperationException("Collapsing session history should hide and retain the records.");
+        }
+        finally { dir.Delete(true); }
+    }
+
+    private static T FindChild<T>(DependencyObject root) where T : DependencyObject
+    {
+        if (root is T match) return match;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = FindChild<T>(VisualTreeHelper.GetChild(root, i));
+            if (child != null) return child;
+        }
+        return null;
     }
 
     /// <summary>用反射把基础类型样例填进一个运营商面板（内部方法不暴露给测试项目）。</summary>
-    private static void FillCarrierPanel(object panel, string phone, string balance, string spend,
-        string used, string rows, double today, double month, double avg, double[] hourly,
-        int sampleCount, bool hasGap)
+    private static void FillCarrierPanel(object panel, BroadnetTraffic traffic,
+        double today, double month, double avg)
     {
         if (panel == null) throw new InvalidOperationException("Carrier tab panel missing.");
-        MethodInfo applyCore = panel.GetType().GetMethod("ApplyCore",
+        MethodInfo applyCore = panel.GetType().GetMethod("Apply",
             BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-        if (applyCore == null) throw new MissingMethodException("TrafficCarrierPanel.ApplyCore");
-        applyCore.Invoke(panel, new object[] { phone, balance, spend, used, rows });
+        if (applyCore == null) throw new MissingMethodException("TrafficCarrierPanel.Apply");
+        applyCore.Invoke(panel, new object[] { traffic, null });
         MethodInfo applyUsage = panel.GetType().GetMethod("ApplyUsageNumbers",
             BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
         if (applyUsage == null) throw new MissingMethodException("TrafficCarrierPanel.ApplyUsageNumbers");
-        applyUsage.Invoke(panel, new object[] { today, month, avg, hourly, sampleCount, hasGap });
+        applyUsage.Invoke(panel, new object[] { today, month, avg });
     }
 
     private static T Prepare<T>(T window) where T : Window
@@ -593,18 +740,18 @@ internal static class RenderSmokeTest
         Console.WriteLine("RENDERED: " + path + " (" + width + "x" + height + ")");
     }
 
-    private static void SaveOffscreen(Window window, string path)
+    private static void SaveOffscreen(FrameworkElement element, string path)
     {
         // Mica 是 DWM 画的，离屏渲染里给窗口一个实色底，保证文字与卡片可读。
-        window.Background = System.Windows.Media.Brushes.White;
-        window.UpdateLayout();
+        if (element is Window window) window.Background = System.Windows.Media.Brushes.White;
+        element.UpdateLayout();
         Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.Render, new Action(delegate { }));
         DoEvents();
 
-        int width = Math.Max(1, (int)Math.Ceiling(window.ActualWidth));
-        int height = Math.Max(1, (int)Math.Ceiling(window.ActualHeight));
+        int width = Math.Max(1, (int)Math.Ceiling(element.ActualWidth));
+        int height = Math.Max(1, (int)Math.Ceiling(element.ActualHeight));
         RenderTargetBitmap bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
-        bitmap.Render(window);
+        bitmap.Render(element);
 
         PngBitmapEncoder encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bitmap));

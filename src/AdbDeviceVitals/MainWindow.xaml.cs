@@ -122,6 +122,7 @@ namespace AdbDeviceVitals
         private NetworkDetailsWindow _networkDetailsWindow;
         private BatteryDetailsWindow _batteryDetailsWindow;
         private BroadnetTrafficWindow _broadnetTrafficWindow;
+        private readonly HashSet<TrafficCarrier> _detailsQueries = new();
         private BroadnetTraffic _lastBroadnetTraffic;
         private DateTime _broadnetCheckedAt = DateTime.MinValue;
         // 两家运营商各自的套餐读数与统计：详情窗用 tab 同时展示，后台续期时都会更新。
@@ -421,7 +422,7 @@ namespace AdbDeviceVitals
                 }
                 UpdateUi(snapshot);
                 if (_hasPolled && snapshot.Connected && !wasConnected && BroadnetRemainValue.Text == "未连接")
-                    ApplyBroadnetCard("点击查询", CarrierDisplayName() + " · 等待查询余量");
+                    ApplyBroadnetCard("暂无余量数据", "点击查看详情");
                 // 设备从无到有时立刻补一次：拔线期间只在后台续期、不更新卡片，
                 // 回来后不用等下一个 10 分钟周期就能把余量显示出来。
                 if (_hasPolled && snapshot.Connected && !wasConnected && _broadnetAutoEnabled)
@@ -457,7 +458,7 @@ namespace AdbDeviceVitals
             _needsDeviceChoice = s.NeedsDeviceSelection;
             _deviceConnected = s.Connected;
             ConnectionStatus.Cursor = _needsDeviceChoice ? Cursors.Hand : Cursors.Arrow;
-            ApplySignalSource(s);
+            UpdateNetworkDeviceHeader(s);
             if (!s.Connected)
             {
                 ApplyBroadnetDisconnected();
@@ -479,7 +480,6 @@ namespace AdbDeviceVitals
                 ConnectionStatus.Text = "● 手机在线 · USB 共享已开启 · 电脑无互联网";
                 ConnectionStatus.Foreground = Orange;
             }
-            // 蜂窝网络卡片只给信号结论，型号 / 运营商 / RSRP / SINR / 出口 IP 都在详情弹窗里。
             ApplySignal(GradeSignal(s));
             // 电池卡片常驻电量与温度两个结论；供电、电压、热状态、健康度、学习容量在 ⓘ 打开的电池详情弹窗。
             CardBatteryValue.Text = s.BatteryLevel.HasValue ? s.BatteryLevel.Value + "%" : "—";
@@ -760,7 +760,7 @@ namespace AdbDeviceVitals
             {
                 service.Trace("manual query: logged in but no packages, keep last card value");
                 Notify(CarrierDisplayName() + "流量查询",
-                    "登录有效，但暂时读不到套餐数据；可能是站点临时风控或页面改版，请稍后重试。",
+                    "本次未读到套餐余量，将在下次查询时重试。",
                     WF.ToolTipIcon.Warning);
                 return;
             }
@@ -810,11 +810,8 @@ namespace AdbDeviceVitals
                         service.Trace("silent: no packages resolved, keep last value");
                     else if (service.LastAttemptExpired)
                         service.Trace("silent refresh -> expired, card reset to prompt");
-                    // 当前运营商过期/无数据时卡片回提示；另一家只影响它自己的 tab。
-                    if (carrier == _currentCarrier && service.LastAttemptExpired)
-                    {
-                        if (_deviceConnected) ApplyBroadnetPrompt();
-                    }
+                    if (service.LastAttemptExpired) ClearExpiredTraffic(carrier);
+                    else ApplyTrafficWindow();
                     return;
                 }
 
@@ -839,10 +836,17 @@ namespace AdbDeviceVitals
             }
         }
 
+        private void ClearExpiredTraffic(TrafficCarrier carrier)
+        {
+            _trafficByCarrier.Remove(carrier);
+            _statsByCarrier.Remove(carrier);
+            if (_deviceConnected && carrier == _currentCarrier) ApplyBroadnetPrompt();
+            else ApplyTrafficWindow();
+        }
+
         /// <summary>设备未连接/未选设备时的卡片状态：只标未连接，登录快照继续在后台续期。</summary>
         private void ApplyBroadnetDisconnected()
         {
-            UpdateBroadnetCarrierLabel();
             ApplyBroadnetCard("未连接", "设备未连接 · 后台继续续期登录态");
             BroadnetUsedValue.Text = string.Empty;
             _lastBroadnetTraffic = null;
@@ -851,8 +855,7 @@ namespace AdbDeviceVitals
         /// <summary>登录态不可用时卡片回到初始提示，引导用户点击走人工登录。</summary>
         private void ApplyBroadnetPrompt()
         {
-            UpdateBroadnetCarrierLabel();
-            ApplyBroadnetCard("点击查询", CarrierDisplayName() + " · 点击登录查询");
+            ApplyBroadnetCard("暂无余量数据", "点击查看详情");
             BroadnetUsedValue.Text = string.Empty;
             _lastBroadnetTraffic = null;
             // 当前运营商登录态失效：清掉它的缓存，让对应 tab 回到空态；另一家不动。
@@ -868,7 +871,7 @@ namespace AdbDeviceVitals
             if (traffic == null)
             {
                 BroadnetRemainValue.Text = "读取失败";
-                BroadnetBalanceValue.Text = _trafficService.Status;
+                BroadnetBalanceValue.Text = "点击查看详情";
                 BroadnetUsedValue.Text = string.Empty;
                 return;
             }
@@ -883,7 +886,6 @@ namespace AdbDeviceVitals
         {
             _lastBroadnetTraffic = traffic;
             _broadnetCheckedAt = DateTime.Now;
-            UpdateBroadnetCarrierLabel();
             ApplyBroadnetCard(
                 BroadnetRemainSummary(traffic),
                 "话费 " + (string.IsNullOrEmpty(traffic.Balance) ? "—" : traffic.Balance + " 元"));
@@ -900,7 +902,6 @@ namespace AdbDeviceVitals
             if (carrier == TrafficCarrier.None || traffic == null) return;
             _quota.Record(carrier, traffic);
             _trafficByCarrier[carrier] = traffic;
-            _statsByCarrier[carrier] = BuildUsageStats(carrier);
             RecordUsageSample(carrier, traffic);
             // 采样后统计口径会变，重算一次给 tab 用。
             _statsByCarrier[carrier] = BuildUsageStats(carrier);
@@ -928,7 +929,10 @@ namespace AdbDeviceVitals
                 // 坏读数不落盘：站点风控/页面改版时会拿到「已登录但 0 个包」的结果，
                 // 累计值是 0。若把它当采样写进去，站点恢复后 133G 的跳变会被差分
                 // 全算成那 10 分钟的用量，统计直接报废。
-                if (traffic.Packages.Count == 0 || traffic.MonthlyUsedKb <= 0)
+                double? allowanceG = traffic.PackageAllowanceG;
+                if (traffic.Packages.Count == 0 || !double.IsFinite(traffic.MonthlyUsedKb) || traffic.MonthlyUsedKb < 0
+                    || (traffic.MonthlyUsedKb == 0 && (!allowanceG.HasValue || traffic.Packages.Exists(pkg =>
+                        !BroadnetPackage.TryParseKb(pkg.Used, pkg.Unit, out double used) || used != 0))))
                 {
                     _trafficService.Trace("RecordUsageSample skipped: no valid packages / zero used ("
                         + CarrierMapping.CodeName(carrier) + ")");
@@ -948,7 +952,8 @@ namespace AdbDeviceVitals
                     if (name.Length == 0) continue;
                     packages.Add(new KeyValuePair<string, double>(name, pkg.UsedKb));
                 }
-                StoreFor(carrier).Append(now, traffic.MonthlyUsedKb, traffic.Balance ?? string.Empty, packages);
+                StoreFor(carrier).Append(now, traffic.MonthlyUsedKb, traffic.Balance ?? string.Empty, packages,
+                    allowanceG, traffic.RemainingG);
                 _lastUsageAppendedAtByCarrier[carrier] = now;
                 _lastUsageAppendedKbByCarrier[carrier] = traffic.MonthlyUsedKb;
             }
@@ -969,9 +974,9 @@ namespace AdbDeviceVitals
         {
             if (_broadnetTrafficWindow == null) return;
             _broadnetTrafficWindow.Apply(TrafficCarrier.Broadnet,
-                GetCachedTraffic(TrafficCarrier.Broadnet), GetCachedStats(TrafficCarrier.Broadnet));
+                GetCachedTraffic(TrafficCarrier.Broadnet), GetCachedStats(TrafficCarrier.Broadnet), _broadnet);
             _broadnetTrafficWindow.Apply(TrafficCarrier.Telecom,
-                GetCachedTraffic(TrafficCarrier.Telecom), GetCachedStats(TrafficCarrier.Telecom));
+                GetCachedTraffic(TrafficCarrier.Telecom), GetCachedStats(TrafficCarrier.Telecom), _telecom);
         }
 
         private BroadnetTraffic GetCachedTraffic(TrafficCarrier carrier)
@@ -983,7 +988,11 @@ namespace AdbDeviceVitals
         private UsageStats GetCachedStats(TrafficCarrier carrier)
         {
             UsageStats stats;
-            return _statsByCarrier.TryGetValue(carrier, out stats) ? stats : null;
+            var today = DateTime.Today;
+            if (!_statsByCarrier.TryGetValue(carrier, out stats) || stats.MonthStart.Year != today.Year
+                || stats.MonthStart.Month != today.Month)
+                _statsByCarrier[carrier] = stats = BuildUsageStats(carrier);
+            return stats;
         }
 
         private UsageStats BuildUsageStats(TrafficCarrier carrier)
@@ -1011,13 +1020,6 @@ namespace AdbDeviceVitals
         {
             BroadnetRemainValue.Text = remain;
             BroadnetBalanceValue.Text = balance;
-        }
-
-        /// <summary>卡片左上角标出读数归属的运营商，防止和当前设置错位时用户看不出来。</summary>
-        private void UpdateBroadnetCarrierLabel()
-        {
-            BroadnetCarrierValue.Text = _currentCarrier == TrafficCarrier.None
-                ? string.Empty : "· " + CarrierMapping.DisplayName(_currentCarrier);
         }
 
         /// <summary>把套餐余量拼成气泡可读摘要：只留有剩余的包 + 话费，避免文本过长。</summary>
@@ -1139,27 +1141,34 @@ namespace AdbDeviceVitals
             OpenNetworkDetails(false);
         }
 
-        /// <summary>点卡片任意位置等同「广电流量查询」：无登录态弹 WebView，有则刷新读数。</summary>
         private void BroadnetCard_Click(object sender, MouseButtonEventArgs e)
         {
-            _ = OpenBroadnetSafe();
+            if (_trafficService.IsLoggedIn && _lastBroadnetTraffic != null)
+                _ = RefreshCarrierFromWindowAsync(CarrierOf(_trafficService), false);
+            else
+                OpenBroadnetTrafficDetails();
         }
 
         private void BroadnetInfo_Click(object sender, MouseButtonEventArgs e)
         {
+            e.Handled = true;
             OpenBroadnetTrafficDetails();
         }
 
-        /// <summary>详情窗某个 tab 点「刷新」：对那家运营商走人工登录/查询链路，再填回 tab。</summary>
-        private async Task RefreshCarrierFromWindowAsync(TrafficCarrier carrier)
+        private async Task RefreshCarrierFromWindowAsync(TrafficCarrier carrier, bool login)
         {
-            if (carrier == TrafficCarrier.None) return;
+            if (carrier == TrafficCarrier.None || !_detailsQueries.Add(carrier)) return;
             ICarrierTrafficService service = carrier == TrafficCarrier.Telecom
                 ? (ICarrierTrafficService)_telecom : _broadnet;
             string serial = DeviceSelection.EffectiveSerial;
             try
             {
-                service.Trace("details tab refresh -> " + CarrierMapping.CodeName(carrier));
+                if (!login)
+                {
+                    await RefreshOneTrafficSilentlyAsync(service);
+                    return;
+                }
+                service.Trace("details tab login -> " + CarrierMapping.CodeName(carrier));
                 BroadnetTraffic traffic = await service.EnsureAndReadTrafficAsync();
                 if (!string.Equals(serial, DeviceSelection.EffectiveSerial, StringComparison.OrdinalIgnoreCase))
                 {
@@ -1174,12 +1183,18 @@ namespace AdbDeviceVitals
                     if (carrier == _currentCarrier && ReferenceEquals(service, _trafficService))
                         ApplyBroadnetCardFromTraffic(traffic);
                 }
+                else if (service.LastAttemptExpired)
+                {
+                    ClearExpiredTraffic(carrier);
+                    return;
+                }
                 ApplyTrafficWindow();
             }
             catch (Exception ex)
             {
                 service.Trace("RefreshCarrierFromWindowAsync THREW: " + ex);
             }
+            finally { _detailsQueries.Remove(carrier); }
         }
 
         /// <summary>第二张卡片的 ⓘ 打开套餐明细（广电 / 电信两个 tab）；重复点击只激活已有窗口。</summary>
@@ -1187,11 +1202,14 @@ namespace AdbDeviceVitals
         {
             if (_broadnetTrafficWindow != null && _broadnetTrafficWindow.IsVisible)
             {
+                _broadnetTrafficWindow.SelectCarrier(_currentCarrier);
                 _broadnetTrafficWindow.Activate();
                 return;
             }
             _broadnetTrafficWindow = new BroadnetTrafficWindow(
-                delegate(TrafficCarrier c) { _ = RefreshCarrierFromWindowAsync(c); }, _carrierDetector);
+                c => _ = RefreshCarrierFromWindowAsync(c, false), _carrierDetector,
+                c => _ = RefreshCarrierFromWindowAsync(c, true));
+            _broadnetTrafficWindow.SetHistories(_broadnet.History, _telecom.History);
             _broadnetTrafficWindow.SetCarriers(
                 CarrierMapping.DisplayName(TrafficCarrier.Broadnet),
                 CarrierMapping.DisplayName(TrafficCarrier.Telecom));
@@ -1246,11 +1264,20 @@ namespace AdbDeviceVitals
                 _batteryDetailsWindow.Apply(_lastSnapshot);
         }
 
-        /// <summary>信号格数默认指当前跑流量的那张卡；定位不到数据卡时不乱标。</summary>
-        private void ApplySignalSource(DeviceSnapshot s)
+        private void UpdateNetworkDeviceHeader(DeviceSnapshot snapshot)
         {
-            SignalSourceText.Text = s != null && s.Connected && s.SignalPhoneId.HasValue
-                ? "· 流量卡信号" : string.Empty;
+            if (!snapshot.Connected)
+            {
+                NetworkDeviceHeader.Text = snapshot.NeedsDeviceSelection ? "待选择设备" : "设备未连接";
+                return;
+            }
+            string device = string.IsNullOrWhiteSpace(snapshot.DeviceModel)
+                ? snapshot.DeviceSerial : snapshot.DeviceModel;
+            string carrier = _currentCarrier != TrafficCarrier.None
+                && string.Equals(_trafficDeviceSerial, snapshot.DeviceSerial, StringComparison.OrdinalIgnoreCase)
+                ? CarrierMapping.DisplayName(_currentCarrier) : snapshot.OperatorName;
+            NetworkDeviceHeader.Text = (string.IsNullOrWhiteSpace(device) ? "当前设备" : device)
+                + " · " + (string.IsNullOrWhiteSpace(carrier) ? "运营商未知" : carrier);
         }
 
         private void ApplySignal(SignalVerdict verdict)

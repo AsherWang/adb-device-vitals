@@ -67,9 +67,7 @@ namespace AdbDeviceVitals
             SmsToastEnabledSwitch.IsChecked = AppSettings.SmsToastEnabled;
             SmsSenderFilterBox.Text = AppSettings.SmsSenderFilter;
 
-            string version = "当前版本 " + UpdateChecker.CurrentVersionText;
-            VersionText.Text = version;
-            AboutVersionText.Text = version;
+            AboutVersionText.Text = "当前版本 " + UpdateChecker.CurrentVersionText;
             AboutConfigPathText.Text = "配置文件：" + AppSettings.ConfigFilePath;
 
             foreach (ManagedDevice device in AppSettings.ManagedDeviceList) _managed.Add(device);
@@ -86,7 +84,6 @@ namespace AdbDeviceVitals
             if (item == null) return;
             int index;
             if (!int.TryParse(Convert.ToString(item.Tag), out index)) return;
-            Page0.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
             Page1.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
             Page2.Visibility = index == 2 ? Visibility.Visible : Visibility.Collapsed;
             Page3.Visibility = index == 3 ? Visibility.Visible : Visibility.Collapsed;
@@ -94,6 +91,7 @@ namespace AdbDeviceVitals
             SettingsPages.Visibility = index == 5 ? Visibility.Collapsed : Visibility.Visible;
             AnomalyPage.Visibility = index == 5 ? Visibility.Visible : Visibility.Collapsed;
             if (index == 5) _anomalies.Maintain(DateTimeOffset.UtcNow);
+            else SettingsPages.ScrollToTop();
         }
 
         private async Task ReloadDevicesAsync()

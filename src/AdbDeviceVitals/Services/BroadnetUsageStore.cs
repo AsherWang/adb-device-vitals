@@ -49,13 +49,15 @@ namespace AdbDeviceVitals.Services
 
         /// <summary>追加一次采样。packages 是「包名 → 已用 KB」；失败只影响本次采样，不抛异常。</summary>
         internal void Append(DateTime timestamp, double usedKb, string balance,
-            IList<KeyValuePair<string, double>> packages)
+            IList<KeyValuePair<string, double>> packages, double? allowanceG = null, double? remainingG = null)
         {
             if (string.IsNullOrEmpty(UsageDirectory) || usedKb < 0) return;
             UsageRecord record = new UsageRecord
             {
                 t = timestamp.ToString("o", CultureInfo.InvariantCulture),
                 u = usedKb,
+                allowanceG = allowanceG,
+                remainingG = remainingG,
                 b = balance ?? string.Empty,
                 p = new List<UsagePackageRecord>()
             };
@@ -114,6 +116,8 @@ namespace AdbDeviceVitals.Services
                         {
                             Timestamp = timestamp,
                             UsedKb = record.u,
+                            AllowanceG = record.allowanceG,
+                            RemainingG = record.remainingG,
                             Balance = record.b ?? string.Empty
                         };
                         if (record.p != null)
@@ -159,7 +163,7 @@ namespace AdbDeviceVitals.Services
         /// </summary>
         internal static UsageStats Analyze(IReadOnlyList<UsageSample> samples, DateTime now)
         {
-            UsageStats stats = new UsageStats();
+            UsageStats stats = new UsageStats { MonthStart = new DateTime(now.Year, now.Month, 1) };
             if (samples == null || samples.Count == 0) return stats;
 
             // 防御：跳过坏读数（站点风控时曾把「已登录但 0 个包、累计 0」写进历史）。
@@ -167,7 +171,9 @@ namespace AdbDeviceVitals.Services
             List<UsageSample> sorted = new List<UsageSample>();
             foreach (UsageSample sample in samples)
             {
-                if (sample == null || sample.UsedKb <= 0 || sample.Packages.Count == 0) continue;
+                if (sample == null || sample.Timestamp.Year != now.Year || sample.Timestamp.Month != now.Month
+                    || !double.IsFinite(sample.UsedKb) || sample.UsedKb < 0 || sample.Packages.Count == 0
+                    || (sample.UsedKb == 0 && !(sample.AllowanceG > 0))) continue;
                 sorted.Add(sample);
             }
             if (sorted.Count == 0) return stats;
@@ -181,9 +187,22 @@ namespace AdbDeviceVitals.Services
             stats.CoveredDays = coveredDays.Count;
 
             DateTime today = now.Date;
+            var baseline = sorted.Find(s => s.AllowanceG is double g && g > 0 && double.IsFinite(g));
+            stats.AllowanceG = baseline?.AllowanceG;
             UsageSample previous = null;
             foreach (UsageSample current in sorted)
             {
+                bool measured = current.RemainingG is double raw && raw >= 0 && double.IsFinite(raw);
+                double? remaining = measured ? current.RemainingG
+                    : (current.AllowanceG ?? stats.AllowanceG) - ToG(current.UsedKb);
+                if (remaining is double g && g >= 0 && double.IsFinite(g))
+                {
+                    var point = new MonthlyUsagePoint(current.Timestamp, g, measured);
+                    if (stats.MonthPoints.Count > 0 && stats.MonthPoints[^1].Timestamp.Date == current.Timestamp.Date)
+                        stats.MonthPoints[^1] = point;
+                    else
+                        stats.MonthPoints.Add(point);
+                }
                 if (previous != null)
                 {
                     double deltaKb = DeltaBetween(previous, current);
@@ -243,6 +262,8 @@ namespace AdbDeviceVitals.Services
         {
             public string t { get; set; } = string.Empty;
             public double u { get; set; }
+            public double? allowanceG { get; set; }
+            public double? remainingG { get; set; }
             public string b { get; set; } = string.Empty;
             public List<UsagePackageRecord> p { get; set; } = new List<UsagePackageRecord>();
         }
@@ -258,6 +279,8 @@ namespace AdbDeviceVitals.Services
     {
         internal DateTime Timestamp;
         internal double UsedKb;
+        internal double? AllowanceG;
+        internal double? RemainingG;
         internal string Balance = string.Empty;
         internal List<UsagePackageSample> Packages = new List<UsagePackageSample>();
     }
@@ -275,8 +298,13 @@ namespace AdbDeviceVitals.Services
         internal bool Gap;
     }
 
+    internal readonly record struct MonthlyUsagePoint(DateTime Timestamp, double RemainingG, bool Measured);
+
     internal sealed class UsageStats
     {
+        internal DateTime MonthStart;
+        internal double? AllowanceG;
+        internal readonly List<MonthlyUsagePoint> MonthPoints = new();
         internal int SampleCount;
         internal int CoveredDays;
         internal double TodayUsedG;

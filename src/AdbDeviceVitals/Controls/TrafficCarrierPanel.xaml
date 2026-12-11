@@ -4,10 +4,16 @@
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
         xmlns:controls="clr-namespace:AdbDeviceVitals.Controls"
         FontFamily="Segoe UI" FontSize="13">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+    </UserControl.Resources>
     <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="14,6,14,8">
         <StackPanel>
-            <TextBlock x:Name="SummaryText" FontSize="12" Opacity="0.62" TextWrapping="Wrap" Margin="4,0,18,10"
-                       Text="点「刷新」从营业厅读取；首次使用会弹出窗口让你自己登录。" />
+            <DockPanel x:Name="QueryNotice" Visibility="Collapsed" Margin="4,0,4,10">
+                <Button x:Name="LoginButton" DockPanel.Dock="Right" Content="去登录" Visibility="Collapsed"
+                        Padding="12,4" Margin="8,0,0,0" />
+                <TextBlock x:Name="SummaryText" FontSize="13" VerticalAlignment="Center" TextWrapping="Wrap" />
+            </DockPanel>
 
             <ui:Card Margin="0,0,0,8" Padding="14,10">
                 <Grid>
@@ -24,44 +30,15 @@
                     </Grid.RowDefinitions>
                     <TextBlock Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" Text="账户"
                                FontSize="14" FontWeight="SemiBold" Margin="0,0,0,10" />
-                    <TextBlock Grid.Row="1" Grid.Column="0" Text="号码" FontSize="12" Opacity="0.62" Margin="0,0,0,4" />
-                    <TextBlock Grid.Row="1" Grid.Column="1" x:Name="PhoneText" Text="—" FontSize="12" Margin="0,0,0,4" />
-                    <TextBlock Grid.Row="2" Grid.Column="0" Text="话费余额" FontSize="12" Opacity="0.62" Margin="0,0,0,4" />
-                    <TextBlock Grid.Row="2" Grid.Column="1" x:Name="BalanceText" Text="—" FontSize="12" Margin="0,0,0,4" />
-                    <TextBlock Grid.Row="3" Grid.Column="0" Text="当月消费" FontSize="12" Opacity="0.62" Margin="0,0,0,4" />
-                    <TextBlock Grid.Row="3" Grid.Column="1" x:Name="SpendText" Text="—" FontSize="12" Margin="0,0,0,4" />
-                    <TextBlock Grid.Row="4" Grid.Column="0" Text="本月已用" FontSize="12" Opacity="0.62" Margin="0,0,0,4" />
-                    <TextBlock Grid.Row="4" Grid.Column="1" x:Name="UsedText" Text="—" FontSize="12" Margin="0,0,0,4" />
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="话费余额" FontSize="12" Opacity="0.62" Margin="0,0,0,4" />
+                    <TextBlock Grid.Row="1" Grid.Column="1" x:Name="BalanceText" Text="—" FontSize="12" Margin="0,0,0,4" />
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="当月消费" FontSize="12" Opacity="0.62" Margin="0,0,0,4" />
+                    <TextBlock Grid.Row="2" Grid.Column="1" x:Name="SpendText" Text="—" FontSize="12" Margin="0,0,0,4" />
+                    <TextBlock Grid.Row="3" Grid.Column="0" Text="本月已用" FontSize="12" Opacity="0.62" Margin="0,0,0,4" />
+                    <TextBlock Grid.Row="3" Grid.Column="1" x:Name="UsedText" Text="—" FontSize="12" Margin="0,0,0,4" />
+                    <TextBlock Grid.Row="4" Grid.Column="0" Text="本月余量" FontSize="12" Opacity="0.62" />
+                    <TextBlock Grid.Row="4" Grid.Column="1" x:Name="RemainingText" Text="—" FontSize="12" />
                 </Grid>
-            </ui:Card>
-
-            <ui:Card Margin="0,0,0,8" Padding="14,10">
-                <StackPanel>
-                    <TextBlock Text="套餐余量" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,10" />
-                    <ItemsControl x:Name="PackageList">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Border BorderThickness="0,0,0,1" BorderBrush="#22000000" Padding="0,6">
-                                    <Grid>
-                                        <Grid.RowDefinitions>
-                                            <RowDefinition Height="Auto" />
-                                            <RowDefinition Height="Auto" />
-                                        </Grid.RowDefinitions>
-                                        <TextBlock Grid.Row="0" Text="{Binding Name, Mode=OneWay}" FontSize="12" FontWeight="SemiBold"
-                                                   TextWrapping="Wrap" />
-                                        <TextBlock Grid.Row="1" FontSize="11" Opacity="0.72" TextWrapping="Wrap" Margin="0,2,0,0">
-                                            <Run Text="剩余 " /><Run Text="{Binding Remain, Mode=OneWay}" /><Run Text=" " /><Run Text="{Binding Unit, Mode=OneWay}" />
-                                            <Run Text="  / 共 " /><Run Text="{Binding Total, Mode=OneWay}" /><Run Text=" " /><Run Text="{Binding Unit, Mode=OneWay}" />
-                                            <Run Text="  · 已用 " /><Run Text="{Binding Used, Mode=OneWay}" />
-                                        </TextBlock>
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                    <TextBlock x:Name="EmptyText" Text="尚未读取数据，点下方「刷新」。" FontSize="12" Opacity="0.62"
-                               Margin="0,6,0,0" Visibility="Visible" />
-                </StackPanel>
             </ui:Card>
 
             <ui:Card Margin="0,0,0,8" Padding="14,10">
@@ -90,9 +67,71 @@
                             <TextBlock x:Name="UsageAvgText" Text="—" FontSize="15" FontWeight="SemiBold" Margin="0,2,0,0" />
                         </StackPanel>
                     </Grid>
-                    <controls:UsageBarChart x:Name="UsageChart" Height="96" Margin="0,2,0,4" />
-                    <TextBlock x:Name="UsageHintText" FontSize="11" Opacity="0.62" TextWrapping="Wrap"
-                               Text="每 10 分钟采样一次，按小时汇总。程序未运行或登录过期时不采样。" />
+                    <Grid Margin="0,8,0,0">
+                        <TextBlock Text="剩余流量（G）" HorizontalAlignment="Left" FontSize="11" />
+                        <TextBlock HorizontalAlignment="Right" FontSize="11"><Run Foreground="#C99347" Text="▮ " />每日用量（G）</TextBlock>
+                    </Grid>
+                    <controls:MonthlyUsageChart x:Name="MonthlyChart" Height="175" Margin="0,2,0,4" />
+                </StackPanel>
+            </ui:Card>
+            <ui:Card Margin="0,0,0,8" Padding="14,10">
+                <StackPanel>
+                    <DockPanel>
+                        <ToggleButton x:Name="SessionHistoryToggle" DockPanel.Dock="Right" Width="32" Height="28"
+                                      ToolTip="展开或收起记录" Cursor="Hand" FocusVisualStyle="{x:Null}"
+                                      Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                      AutomationProperties.Name="展开或收起余量查询持续时间">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Border x:Name="Surface" CornerRadius="4" Background="Transparent">
+                                        <Path x:Name="Chevron" Data="M 1,1 L 6,6 L 11,1" Width="12" Height="7"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              Stroke="{TemplateBinding Foreground}" StrokeThickness="1.5"
+                                              StrokeLineJoin="Round" Opacity="0.72" />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter TargetName="Chevron" Property="Data" Value="M 1,6 L 6,1 L 11,6" />
+                                        </Trigger>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Surface" Property="Background" Value="#10000000" />
+                                        </Trigger>
+                                        <Trigger Property="IsKeyboardFocused" Value="True">
+                                            <Setter TargetName="Chevron" Property="Opacity" Value="1" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+                        <TextBlock Text="余量查询持续时间" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <StackPanel x:Name="SessionHistoryBody"
+                                Visibility="{Binding IsChecked, ElementName=SessionHistoryToggle, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock Text="从首次成功算到最后一次成功。连续 3 次未读到余量时结束本轮，恢复后另起一轮。"
+                                   FontSize="12" Opacity="0.72" TextWrapping="Wrap" Margin="0,4,0,4" />
+                        <TextBlock x:Name="SessionEmpty" Text="等待首次成功读取套餐余量。" FontSize="12" />
+                        <ItemsControl x:Name="SessionList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="0,6,0,4">
+                                        <TextBlock Text="{Binding Summary, Mode=OneWay}" FontWeight="SemiBold" />
+                                        <TextBlock Text="{Binding Times, Mode=OneWay}" FontSize="12" TextWrapping="Wrap" />
+                                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                            <TextBlock Text="登录方式" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                            <ComboBox SelectedValuePath="Content" SelectedValue="{Binding LoginMethod, Mode=OneWay}"
+                                                      SelectionChanged="LoginMethodChanged" MinWidth="112">
+                                                <ComboBoxItem Content="未标记" />
+                                                <ComboBoxItem Content="短信验证码" />
+                                                <ComboBoxItem Content="密码" />
+                                                <ComboBoxItem Content="扫码" />
+                                                <ComboBoxItem Content="其他" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
                 </StackPanel>
             </ui:Card>
         </StackPanel>

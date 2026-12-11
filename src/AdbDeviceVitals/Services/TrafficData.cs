@@ -22,6 +22,21 @@ namespace AdbDeviceVitals.Services
         }
 
         public string Phone = string.Empty;
+        internal double? PackageAllowanceG
+        {
+            get
+            {
+                double total = 0;
+                foreach (var package in Packages)
+                {
+                    double kb = package.TotalKb > 0 ? package.TotalKb : package.UsedKb + package.RemainKb;
+                    if (!double.IsFinite(kb) || kb < 0) return null;
+                    total += kb;
+                }
+                return total > 0 && double.IsFinite(total) ? BroadnetUsageStore.ToG(total) : null;
+            }
+        }
+
         public string Balance = string.Empty;       // 话费余额，元
         public string MonthlySpend = string.Empty;  // 当月消费，元
         public string MonthlyUsed = string.Empty;   // 本月已用流量，形如 "120.19 G"（各包之和）

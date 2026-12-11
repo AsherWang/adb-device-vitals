@@ -34,10 +34,47 @@ internal static class ParserTests
         LogRobustness();
         AnomalyLogTests();
         BroadnetUsageTests();
+        TrafficSessionHistoryTests();
         CarrierMappingTests();
         TelecomTrafficTests();
         Console.WriteLine(_failed == 0 ? "All parser tests passed." : _failed + " parser test(s) failed.");
         return _failed == 0 ? 0 : 1;
+    }
+
+    private static void TrafficSessionHistoryTests()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            string path = Path.Combine(dir.FullName, "telecom-query-history.json");
+            var history = new TrafficSessionHistory(path, Console.Error.WriteLine);
+            var start = new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
+            history.Record(true, start);
+            history.SetLoginMethod(history.Runs[0], "短信验证码");
+            Equal(false, history.Record(false, start.AddMinutes(10)), "single miss stays open");
+            history.Record(true, start.AddMinutes(20));
+            Equal(0, history.Runs[0].Failures, "success clears misses");
+            history.Record(false, start.AddMinutes(30));
+            history.Record(false, start.AddMinutes(40));
+            history = new TrafficSessionHistory(path, Console.Error.WriteLine);
+            Equal(2, history.Runs[0].Failures, "pending failures survive restart");
+            Equal(true, history.Record(false, start.AddMinutes(50)), "third miss ends run");
+            history.Record(false, start.AddMinutes(60));
+            history.Record(true, start.AddMinutes(70));
+            history = new TrafficSessionHistory(path, Console.Error.WriteLine);
+            Equal(2, history.Runs.Count, "recovery starts another run");
+            Equal(start, history.Runs[1].FirstSuccess, "intermittent miss preserves start");
+            Equal(start.AddMinutes(20), history.Runs[1].LastSuccess, "failure window excluded from duration");
+            Equal(start.AddMinutes(50), history.Runs[1].ExpiredAt, "first expiry decision preserved");
+            Equal("短信验证码", history.Runs[1].LoginMethod, "historical method persists");
+            Equal("未标记", history.Runs[0].LoginMethod, "new run gets own method");
+            history.Record(false, start.AddMinutes(80));
+            history.Reauthenticated();
+            history.Record(true, start.AddMinutes(90));
+            Equal(true, history.Runs[1].ReplacedByLogin, "manual login separates experiments");
+            Equal(null, history.Runs[1].ExpiredAt, "manual login is not evidence of expiry");
+        }
+        finally { dir.Delete(true); }
     }
 
     private static void AutoScreenOffTests()
@@ -876,6 +913,26 @@ internal static class ParserTests
         Near(2.0, cleaned.MonthRecordedG, "usage ignores bad zero-package samples");
         Equal(2, cleaned.SampleCount, "usage bad samples excluded from count");
 
+        var unused = Sample(day.AddDays(-2), 0, "套餐", 0d);
+        unused.AllowanceG = 100;
+        var later = Sample(day.AddHours(12), 15 * G, "套餐", 15 * G);
+        later.AllowanceG = 120;
+        var trend = BroadnetUsageStore.Analyze(new[] { later, unused, samples[0], reset[0] }, day.AddHours(13));
+        Near(100, trend.AllowanceG.Value, "month pace uses earliest known allowance");
+        Equal(2, trend.MonthPoints.Count, "one actual point per sampled calendar day of current month");
+        Near(100, trend.MonthPoints[0].RemainingG, "unused allowance remains in full");
+        Near(105, trend.MonthPoints[1].RemainingG, "estimate uses allowance at the time of the reading");
+        Equal(false, trend.MonthPoints[1].Measured, "derived amount is marked as estimated");
+        later.RemainingG = 97;
+        var measured = BroadnetUsageStore.Analyze(new[] { samples[0], later }, day.AddHours(13));
+        Near(97, measured.MonthPoints[0].RemainingG, "prefer measured balance to estimate");
+        Equal(true, measured.MonthPoints[0].Measured, "measured point identified");
+        var legacy = BroadnetUsageStore.Analyze(new[] { samples[0], unused }, day.AddHours(13));
+        Near(90, legacy.MonthPoints[1].RemainingG, "estimate from monthly baseline");
+        Equal(0, stats.MonthPoints.Count, "missing allowance and balance does not imply zero");
+        Equal(later.Timestamp, trend.MonthPoints[1].Timestamp, "preserve time of final sample");
+        Equal(null, stats.AllowanceG, "legacy samples plot without inventing allowance");
+
         // 5) 落盘 + 跨月文件隔离 + 文件独占时不抛异常。
         string directory = Path.Combine(Path.GetTempPath(), "usage-test-" + Guid.NewGuid().ToString("N"));
         try
@@ -884,7 +941,9 @@ internal static class ParserTests
             store.Append(new DateTime(2026, 11, 19, 10, 0, 0), 10 * G, "82.50",
                 new List<KeyValuePair<string, double>> { new KeyValuePair<string, double>("当月套餐", 10 * G) });
             store.Append(new DateTime(2026, 12, 1, 10, 0, 0), 1 * G, "80.00",
-                new List<KeyValuePair<string, double>> { new KeyValuePair<string, double>("当月套餐", 1 * G) });
+                new List<KeyValuePair<string, double>> { new KeyValuePair<string, double>("当月套餐", 1 * G) }, 100, 99);
+            Near(99, store.ReadMonth(2026, 12)[0].RemainingG.Value, "remaining balance round-trip");
+            Near(100, store.ReadMonth(2026, 12)[0].AllowanceG.Value, "monthly allowance round-trip");
             Equal(1, store.ReadMonth(2026, 11).Count, "usage november file isolated");
             Equal(1, store.ReadMonth(2026, 12).Count, "usage december file isolated");
             Equal("当月套餐", store.ReadMonth(2026, 11)[0].Packages[0].Name, "usage package round-trip");

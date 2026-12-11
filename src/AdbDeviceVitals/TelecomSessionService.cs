@@ -88,6 +88,8 @@ namespace AdbDeviceVitals
         private bool _loggedIn;
         private bool _lastLoggedForTrace;
         private bool _waiting;
+        private bool _sawManualLoginPage;
+        private bool _retrySnapshot;
         private string _phone = string.Empty;
         private string _status = "未检测";
         private TaskCompletionSource<bool> _loginCompletion;
@@ -102,6 +104,7 @@ namespace AdbDeviceVitals
         public void Initialize(string configDirectory, string pathPrefix)
         {
             _pathPrefix = string.IsNullOrWhiteSpace(pathPrefix) ? DefaultPathPrefix : pathPrefix.Trim();
+            History = new TrafficSessionHistory(Path.Combine(configDirectory, _pathPrefix + "-query-history.json"), WriteTrace);
             try
             {
                 Directory.CreateDirectory(configDirectory);
@@ -130,6 +133,7 @@ namespace AdbDeviceVitals
             }
         }
         public bool LastAttemptExpired { get; private set; }
+        public TrafficSessionHistory History { get; private set; }
 
         public async Task<bool> EnsureLoggedInAsync()
         {
@@ -142,6 +146,7 @@ namespace AdbDeviceVitals
             try
             {
                 WriteTrace("EnsureLoggedIn start");
+                _sawManualLoginPage = false;
                 if (_window == null)
                 {
                     _window = CreateWindow();
@@ -196,8 +201,9 @@ namespace AdbDeviceVitals
                     // 只有明确落在登录页才认定过期；否则是页面未就绪，保留快照让用户继续。
                     if (check.OnLoginPage)
                     {
+                        _sawManualLoginPage = true;
                         // 不主动删快照：拔线/未选设备时也可能判到过期，删了就要重新登录。
-                        SetStatus("上次登录已过期，请在窗口中重新登录 189.cn");
+                        SetStatus("未能恢复登录，请在窗口中确认电信登录状态");
                     }
                     else
                     {
@@ -210,6 +216,7 @@ namespace AdbDeviceVitals
                     SetStatus("请在窗口中登录 189.cn");
                 }
 
+                _window.BeginApiCapture();
                 return await WaitForManualAsync();
             }
             catch (Exception ex)
@@ -254,15 +261,16 @@ namespace AdbDeviceVitals
             await _trafficGate.WaitAsync();
             try
             {
+                if (IsLoggedIn) return RecordQuery(await RefreshCoreAsync());
+                LastAttemptExpired = false;
                 if (!await EnsureLoggedInAsync()) return null;
-                return await ReadTrafficAsync();
+                return RecordQuery(await ReadTrafficAsync());
             }
             finally { _trafficGate.Release(); }
         }
 
         public async Task<BroadnetTraffic> RefreshTrafficSilentlyAsync()
         {
-            LastAttemptExpired = false;
             // 电信登录态主要靠 WebView 用户目录里的 cookie 持久化，快照只是 storage 补充。
             // 即使快照文件没了（例如旧版本误删），只要用户目录还在就尝试导航恢复，别直接跳过。
             bool hasUserData = !string.IsNullOrEmpty(_userDataFolder) && Directory.Exists(_userDataFolder);
@@ -272,6 +280,25 @@ namespace AdbDeviceVitals
                 return null;
             }
             await _trafficGate.WaitAsync();
+            try { return RecordQuery(await RefreshCoreAsync()); }
+            finally { _trafficGate.Release(); }
+        }
+
+        private BroadnetTraffic RecordQuery(BroadnetTraffic traffic)
+        {
+            bool success = traffic != null && traffic.Packages.Count > 0;
+            _retrySnapshot = !success;
+            LastAttemptExpired = History.Record(success, DateTimeOffset.UtcNow);
+            if (LastAttemptExpired)
+            {
+                lock (_gate) { _loggedIn = false; _phone = string.Empty; }
+                SetStatus("连续 " + TrafficSessionHistory.FailureLimit + " 次未读到余量，登录可能已过期");
+            }
+            return traffic;
+        }
+
+        private async Task<BroadnetTraffic> RefreshCoreAsync()
+        {
             try
             {
                 WriteTrace("silent: begin, hasSnapshot=" + HasSnapshot + " logged=" + IsLoggedIn);
@@ -288,7 +315,7 @@ namespace AdbDeviceVitals
                     await _window.InitializeAsync(_userDataFolder);
                     WriteTrace("silent: webview2 initialized (offscreen)");
                 }
-                if (!IsLoggedIn)
+                if (!IsLoggedIn || (_retrySnapshot && HasSnapshot))
                 {
                     // 先在 189.cn origin 下加载页面，再注入 storage（about:blank 会丢）；
                     // cookie 通过 CookieManager 注入，与当前页面无关，顺带一起恢复。
@@ -313,7 +340,7 @@ namespace AdbDeviceVitals
                     + " page=" + (string.IsNullOrEmpty(check.PageKind) ? "?" : check.PageKind)
                     + " url=" + TraceUrl(check.Url)
                     + " navigated=" + (navigated ? "1" : "0"));
-                if (!logged)
+                if (!logged || (!navigated && !apiOk))
                 {
                     _window.EndApiCapture();
                     // 只有明确落在登录页才判过期；导航超时或首页尚未渲染完一律保留快照，
@@ -323,7 +350,7 @@ namespace AdbDeviceVitals
                         WriteTrace("silent: not ready or not on login page, keep snapshot for retry");
                         return null;
                     }
-                    MarkExpired("登录态已过期");
+                    WriteTrace("silent: login unavailable");
                     return null;
                 }
 
@@ -350,16 +377,7 @@ namespace AdbDeviceVitals
                 {
                     try { _window.Hide(); } catch { }
                 }
-                _trafficGate.Release();
             }
-        }
-
-        private void MarkExpired(string reason)
-        {
-            LastAttemptExpired = true;
-            lock (_gate) { _loggedIn = false; _phone = string.Empty; }
-            SetStatus(reason + "，请点击余量卡片重新登录");
-            WriteTrace("silent: " + reason + ", snapshot kept for retry");
         }
 
         public void Trace(string message) { WriteTrace(message); }
@@ -379,8 +397,14 @@ namespace AdbDeviceVitals
                 }
                 if (!detection.Logged)
                 {
+                    if (_waiting && detection.OnLoginPage) _sawManualLoginPage = true;
                     if (fromUserConfirm) SetStatus("还没检测到登录态，请完成登录后重试");
                     return;
+                }
+                if (_waiting && _sawManualLoginPage)
+                {
+                    History.Reauthenticated();
+                    _sawManualLoginPage = false;
                 }
                 await SaveSnapshotAsync();
                 lock (_gate) { _loggedIn = true; _phone = detection.Phone; }
