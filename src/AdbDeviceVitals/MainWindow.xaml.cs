@@ -42,19 +42,7 @@ namespace AdbDeviceVitals
         private readonly CsvLogger _logger = new CsvLogger();
         private readonly SmsInboxService _smsService;
         private readonly TetherQuota _quota;
-        private readonly UsbTetheringService _tether;
-        private readonly CancellationTokenSource _quotaLifetime = new();
-        private readonly HashSet<string> _stoppingUsb = new(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, DateTime> _nextUsbStopCheck = new(StringComparer.OrdinalIgnoreCase);
-        private volatile string _readyUsbSerial = string.Empty;
-        private volatile string _sharingTarget = string.Empty;
-        private bool _sharingReady;
-        private readonly UsbTetherWatchdog _usbWatchdog = new UsbTetherWatchdog();
-        private readonly UsbInternetWatchdog _internet = new();
-        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _retireUsb = new(StringComparer.OrdinalIgnoreCase);
-        private CancellationTokenSource _internetRun;
-        private int _networkChanged;
-        private string _verifiedCandidate = "";
+        private readonly SharingCoordinator _sharing;
         private readonly DispatcherTimer _timer;
         private readonly PublicIpService _publicIp = new PublicIpService();
         private readonly DispatcherTimer _publicIpTimer;
@@ -72,14 +60,8 @@ namespace AdbDeviceVitals
         // 设备 SIM 自动识别的运营商（仅内存，不写配置）。手动映射优先于此值。
         private TrafficCarrier _autoDetectedCarrier = TrafficCarrier.None;
         private string _autoDetectedSerial = string.Empty;
-        // 两家运营商各自独立的用量采样存储与节流状态（详情窗两个 tab 各自统计）。
-        // key 用运营商枚举；广电沿用原 usage/ 目录，电信用 usage/telecom/ 子目录。
-        private readonly Dictionary<TrafficCarrier, BroadnetUsageStore> _usageStoresByCarrier
-            = new Dictionary<TrafficCarrier, BroadnetUsageStore>();
-        private readonly Dictionary<TrafficCarrier, DateTime> _lastUsageAppendedAtByCarrier
-            = new Dictionary<TrafficCarrier, DateTime>();
-        private readonly Dictionary<TrafficCarrier, double> _lastUsageAppendedKbByCarrier
-            = new Dictionary<TrafficCarrier, double>();
+        private readonly CarrierTrafficCoordinator _trafficCoordinator;
+        private bool _networkEventsSubscribed;
 
         private WF.NotifyIcon _tray;
         private SmsWindow _smsWindow;
@@ -94,21 +76,6 @@ namespace AdbDeviceVitals
         private bool _hasPolled;
         private bool _offlineNotified;
         private bool _needsDeviceChoice;
-        private bool _usbTetherRunning;
-        private CancellationTokenSource _tetherCancellation;
-        private bool _usbWatchdogRunning;
-        private bool _usbWatchdogFailureNotified;
-        private CancellationTokenSource _usbWatchdogCancellation;
-        private bool _pcHotspotBusy;
-        private readonly PcHotspotService _pcHotspot = new();
-        private bool _pcHotspotWasOn;
-        private bool _pcHotspotManualOff;
-        private DateTime _nextHotspotStart;
-        private int _hotspotRevision;
-        private bool _pcHotspotStatusBusy;
-        private bool _pcHotspotStartPending;
-        private CancellationTokenSource _pcHotspotCancellation;
-        private DateTime _lastPcHotspotPoll = DateTime.MinValue;
         private bool _updateCheckRunning;
         private bool _exitingForUpdate;
         private DateTime _lastLog = DateTime.MinValue;
@@ -125,12 +92,6 @@ namespace AdbDeviceVitals
         private readonly HashSet<TrafficCarrier> _detailsQueries = new();
         private BroadnetTraffic _lastBroadnetTraffic;
         private DateTime _broadnetCheckedAt = DateTime.MinValue;
-        // 两家运营商各自的套餐读数与统计：详情窗用 tab 同时展示，后台续期时都会更新。
-        // 卡片只显示当前运营商那一份（_lastBroadnetTraffic），另一份只供详情窗展示。
-        private readonly Dictionary<TrafficCarrier, BroadnetTraffic> _trafficByCarrier
-            = new Dictionary<TrafficCarrier, BroadnetTraffic>();
-        private readonly Dictionary<TrafficCarrier, UsageStats> _statsByCarrier
-            = new Dictionary<TrafficCarrier, UsageStats>();
         private DeviceSnapshot _lastSnapshot;
 
         public MainWindow()
@@ -140,8 +101,21 @@ namespace AdbDeviceVitals
             _carrierDetector = new CarrierDetector(_adb);
             _telecom = new TelecomSessionService();
             _quota = new TetherQuota(AppSettings.ConfigDirectory);
-            _tether = new UsbTetheringService(_adb, CanChangeTether);
-            _monitor = new DeviceMonitor(_adb, _quota, _carrierDetector, _internet);
+            _trafficCoordinator = new CarrierTrafficCoordinator(_quota);
+            _sharing = new SharingCoordinator(
+                _adb,
+                _quota,
+                _anomalies,
+                Notify,
+                ApplyPcHotspotSnapshot,
+                msg => ShowPcHotspotStatus(msg, Orange),
+                () => PcHotspotSwitch.IsEnabled = false,
+                () =>
+                {
+                    ConnectionStatus.Text = "● 手机在线 · USB 共享已开启 · 电脑无互联网";
+                    ConnectionStatus.Foreground = Orange;
+                });
+            _monitor = new DeviceMonitor(_adb, _quota, _carrierDetector, _sharing.InternetWatchdog);
             _smsService = new SmsInboxService(_adb);
             _broadnet.Initialize(AppSettings.ConfigDirectory, CarrierMapping.CodeName(TrafficCarrier.Broadnet));
             _telecom.Initialize(AppSettings.ConfigDirectory, CarrierMapping.CodeName(TrafficCarrier.Telecom));
@@ -169,8 +143,6 @@ namespace AdbDeviceVitals
                     _publicIpDebounce.Start();
                 });
             };
-            NetworkChange.NetworkAddressChanged += _networkChangedHandler;
-            Windows.Networking.Connectivity.NetworkInformation.NetworkStatusChanged += OnNetworkStatusChanged;
 
             Closing += OnClosing;
             // 按 Alt 会把焦点框画出来（见 App.RegisterFocusVisualPolicy）：构造后先清一次，
@@ -222,6 +194,12 @@ namespace AdbDeviceVitals
         {
             if (_backgroundStarted) return;
             _backgroundStarted = true;
+            if (!_networkEventsSubscribed)
+            {
+                NetworkChange.NetworkAddressChanged += _networkChangedHandler;
+                Windows.Networking.Connectivity.NetworkInformation.NetworkStatusChanged += _sharing.OnNetworkStatusChanged;
+                _networkEventsSubscribed = true;
+            }
             _anomalies.Maintain(DateTimeOffset.UtcNow);
             _autoScreenOff = new AutoScreenOffService(_adb);
             CreateTray();
@@ -248,10 +226,7 @@ namespace AdbDeviceVitals
             // 不依赖当前选中的运营商，也不因设备未连接而跳过。
             if (_broadnetAutoEnabled) await RefreshAllTrafficSilentlyAsync();
             if (_shutdownDone) return;
-            _sharingReady = true;
-            _pcHotspotStartPending |= AppSettings.AutoStartPcHotspot && !_pcHotspotManualOff;
-            if (_sharingTarget.Length > 0 && !_quota.IsLow(_sharingTarget)) StartUsbTethering();
-            RefreshPcHotspotStatus(true);
+            _sharing.MarkInitialReady(_hasPolled);
             await CheckForUpdates(false);
         }
 
@@ -299,10 +274,11 @@ namespace AdbDeviceVitals
             _publicIpTimer.Stop();
             _publicIpDebounce.Stop();
             _broadnetTimer.Stop();
-            if (_networkChangedHandler != null)
+            if (_networkEventsSubscribed)
             {
                 NetworkChange.NetworkAddressChanged -= _networkChangedHandler;
-                _networkChangedHandler = null;
+                Windows.Networking.Connectivity.NetworkInformation.NetworkStatusChanged -= _sharing.OnNetworkStatusChanged;
+                _networkEventsSubscribed = false;
             }
             if (_publicIpCancellation != null)
             {
@@ -310,11 +286,7 @@ namespace AdbDeviceVitals
                 _publicIpCancellation.Dispose();
                 _publicIpCancellation = null;
             }
-            _quotaLifetime.Cancel();
-            Windows.Networking.Connectivity.NetworkInformation.NetworkStatusChanged -= OnNetworkStatusChanged;
-            CancelUsbTethering();
-            CancelUsbTetherWatchdog();
-            CancelPcHotspot();
+            _sharing.Shutdown();
             if (_smsWindow != null)
             {
                 try { _smsWindow.Close(); } catch { }
@@ -408,7 +380,7 @@ namespace AdbDeviceVitals
                 bool wasConnected = _deviceConnected;
                 DeviceSnapshot snapshot = await _monitor.PollAsync(force);
                 if (_shutdownDone) return;
-                ReconcileSharing(snapshot);
+                _sharing.Reconcile(snapshot, _hasPolled);
                 HandleDeviceSwitch(snapshot);
                 // 运营商跟着目标设备走：手动映射优先；没配时按设备 SIM 的 PLMN 自动识别。
                 await EnsureAutoCarrierAsync();
@@ -435,10 +407,10 @@ namespace AdbDeviceVitals
                 }
                 _anomalies.Observe(snapshot, DateTimeOffset.UtcNow);
                 CheckAlerts(snapshot);
-                CheckUsbTetherWatchdog(snapshot);
-                await CheckUsbInternetAsync(snapshot);
+                _sharing.CheckUsbTetherWatchdog(snapshot, _hasPolled);
+                await _sharing.CheckUsbInternetAsync(snapshot, _hasPolled);
                 if (_shutdownDone) return;
-                RefreshPcHotspotStatus(false);
+                _sharing.RefreshPcHotspotStatus(false, _hasPolled);
                 PollSmsAsync(snapshot);
             }
             catch (Exception ex)
@@ -475,7 +447,7 @@ namespace AdbDeviceVitals
                 && _quota.IsLow(s.DeviceSerial);
             ConnectionStatus.Text = paused ? "● 余量低 · 自动共享暂停" : "● 设备在线";
             ConnectionStatus.Foreground = paused ? Orange : Green;
-            if (!paused && _internet.ConfirmedFault && s.UsbTetheringActive && s.DeviceSerial == _sharingTarget)
+            if (!paused && _sharing.HasConfirmedInternetFault(s))
             {
                 ConnectionStatus.Text = "● 手机在线 · USB 共享已开启 · 电脑无互联网";
                 ConnectionStatus.Foreground = Orange;
@@ -494,7 +466,7 @@ namespace AdbDeviceVitals
         {
             if (!s.Connected)
             {
-                if (_usbTetherRunning || _offlineNotified) return;
+                if (_sharing.IsUsbTetherRunning || _offlineNotified) return;
                 Notify(s.NeedsDeviceSelection ? "需要选择设备" : "设备已断开", s.Error, WF.ToolTipIcon.Warning);
                 _offlineNotified = true;
                 return;
@@ -701,7 +673,7 @@ namespace AdbDeviceVitals
         internal async System.Threading.Tasks.Task RunBroadnetLoginOnlyAsync()
         {
             _broadnet.Trace("login-selftest: ensuring login");
-            bool ok = await _broadnet.EnsureLoggedInAsync();
+            bool ok = await _broadnet.EnsureLoggedInSerializedAsync();
             _broadnet.Trace("login-selftest: result=" + ok);
         }
 
@@ -838,8 +810,7 @@ namespace AdbDeviceVitals
 
         private void ClearExpiredTraffic(TrafficCarrier carrier)
         {
-            _trafficByCarrier.Remove(carrier);
-            _statsByCarrier.Remove(carrier);
+            _trafficCoordinator.ClearCarrier(carrier);
             if (_deviceConnected && carrier == _currentCarrier) ApplyBroadnetPrompt();
             else ApplyTrafficWindow();
         }
@@ -859,8 +830,7 @@ namespace AdbDeviceVitals
             BroadnetUsedValue.Text = string.Empty;
             _lastBroadnetTraffic = null;
             // 当前运营商登录态失效：清掉它的缓存，让对应 tab 回到空态；另一家不动。
-            _trafficByCarrier.Remove(_currentCarrier);
-            _statsByCarrier.Remove(_currentCarrier);
+            _trafficCoordinator.ClearCarrier(_currentCarrier);
             if (_broadnetTrafficWindow != null && _broadnetTrafficWindow.IsVisible)
                 ApplyTrafficWindow();
         }
@@ -899,74 +869,7 @@ namespace AdbDeviceVitals
         /// </summary>
         private void CacheTraffic(TrafficCarrier carrier, BroadnetTraffic traffic)
         {
-            if (carrier == TrafficCarrier.None || traffic == null) return;
-            _quota.Record(carrier, traffic);
-            _trafficByCarrier[carrier] = traffic;
-            RecordUsageSample(carrier, traffic);
-            // 采样后统计口径会变，重算一次给 tab 用。
-            _statsByCarrier[carrier] = BuildUsageStats(carrier);
-        }
-
-        /// <summary>
-        /// 把一次成功读数落进用量时间序列。人工查询与 10 分钟静默刷新都经过 ApplyBroadnetTraffic，
-        /// 因此这一个入口覆盖所有采样；同一分钟 + 同一累计值的重复读数跳过。
-        /// </summary>
-        private BroadnetUsageStore StoreFor(TrafficCarrier carrier)
-        {
-            BroadnetUsageStore store;
-            if (!_usageStoresByCarrier.TryGetValue(carrier, out store) || store == null)
-            {
-                store = new BroadnetUsageStore(carrier);
-                _usageStoresByCarrier[carrier] = store;
-            }
-            return store;
-        }
-
-        private void RecordUsageSample(TrafficCarrier carrier, BroadnetTraffic traffic)
-        {
-            try
-            {
-                // 坏读数不落盘：站点风控/页面改版时会拿到「已登录但 0 个包」的结果，
-                // 累计值是 0。若把它当采样写进去，站点恢复后 133G 的跳变会被差分
-                // 全算成那 10 分钟的用量，统计直接报废。
-                double? allowanceG = traffic.PackageAllowanceG;
-                if (traffic.Packages.Count == 0 || !double.IsFinite(traffic.MonthlyUsedKb) || traffic.MonthlyUsedKb < 0
-                    || (traffic.MonthlyUsedKb == 0 && (!allowanceG.HasValue || traffic.Packages.Exists(pkg =>
-                        !BroadnetPackage.TryParseKb(pkg.Used, pkg.Unit, out double used) || used != 0))))
-                {
-                    _trafficService.Trace("RecordUsageSample skipped: no valid packages / zero used ("
-                        + CarrierMapping.CodeName(carrier) + ")");
-                    return;
-                }
-                DateTime now = DateTime.Now;
-                DateTime lastAt;
-                double lastKb;
-                _lastUsageAppendedAtByCarrier.TryGetValue(carrier, out lastAt);
-                _lastUsageAppendedKbByCarrier.TryGetValue(carrier, out lastKb);
-                if (now - lastAt < TimeSpan.FromMinutes(1)
-                    && Math.Abs(traffic.MonthlyUsedKb - lastKb) < 0.01) return;
-                List<KeyValuePair<string, double>> packages = new List<KeyValuePair<string, double>>();
-                foreach (BroadnetPackage pkg in traffic.Packages)
-                {
-                    string name = pkg.Name ?? string.Empty;
-                    if (name.Length == 0) continue;
-                    packages.Add(new KeyValuePair<string, double>(name, pkg.UsedKb));
-                }
-                StoreFor(carrier).Append(now, traffic.MonthlyUsedKb, traffic.Balance ?? string.Empty, packages,
-                    allowanceG, traffic.RemainingG);
-                _lastUsageAppendedAtByCarrier[carrier] = now;
-                _lastUsageAppendedKbByCarrier[carrier] = traffic.MonthlyUsedKb;
-            }
-            catch (Exception ex)
-            {
-                _trafficService.Trace("RecordUsageSample THREW: " + ex.Message);
-            }
-        }
-
-        /// <summary>无参重载：人工点击路径按当前运营商采样（保留给 selftest 等老调用点）。</summary>
-        private void RecordUsageSample(BroadnetTraffic traffic)
-        {
-            RecordUsageSample(_currentCarrier, traffic);
+            _trafficCoordinator.CacheTraffic(carrier, traffic, msg => _trafficService.Trace(msg));
         }
 
         /// <summary>把两家缓存的读数与统计分别填进详情窗的两个 tab。</summary>
@@ -974,45 +877,19 @@ namespace AdbDeviceVitals
         {
             if (_broadnetTrafficWindow == null) return;
             _broadnetTrafficWindow.Apply(TrafficCarrier.Broadnet,
-                GetCachedTraffic(TrafficCarrier.Broadnet), GetCachedStats(TrafficCarrier.Broadnet), _broadnet);
+                _trafficCoordinator.GetCachedTraffic(TrafficCarrier.Broadnet),
+                _trafficCoordinator.GetCachedStats(TrafficCarrier.Broadnet),
+                _broadnet);
             _broadnetTrafficWindow.Apply(TrafficCarrier.Telecom,
-                GetCachedTraffic(TrafficCarrier.Telecom), GetCachedStats(TrafficCarrier.Telecom), _telecom);
-        }
-
-        private BroadnetTraffic GetCachedTraffic(TrafficCarrier carrier)
-        {
-            BroadnetTraffic traffic;
-            return _trafficByCarrier.TryGetValue(carrier, out traffic) ? traffic : null;
-        }
-
-        private UsageStats GetCachedStats(TrafficCarrier carrier)
-        {
-            UsageStats stats;
-            var today = DateTime.Today;
-            if (!_statsByCarrier.TryGetValue(carrier, out stats) || stats.MonthStart.Year != today.Year
-                || stats.MonthStart.Month != today.Month)
-                _statsByCarrier[carrier] = stats = BuildUsageStats(carrier);
-            return stats;
-        }
-
-        private UsageStats BuildUsageStats(TrafficCarrier carrier)
-        {
-            try
-            {
-                DateTime now = DateTime.Now;
-                return BroadnetUsageStore.Analyze(StoreFor(carrier).ReadCurrentMonth(now), now);
-            }
-            catch
-            {
-                return new UsageStats();
-            }
+                _trafficCoordinator.GetCachedTraffic(TrafficCarrier.Telecom),
+                _trafficCoordinator.GetCachedStats(TrafficCarrier.Telecom),
+                _telecom);
         }
 
         /// <summary>卡片主读数：只累计还能用的包，按 G 求和；显示成一行的「xx G」。</summary>
         internal static string BroadnetRemainSummary(BroadnetTraffic traffic)
         {
-            double? remaining = traffic?.RemainingG;
-            return remaining.HasValue ? remaining.Value.ToString("0.##", CultureInfo.InvariantCulture) + " G" : "暂无余量";
+            return CarrierTrafficCoordinator.RemainSummary(traffic);
         }
 
         /// <summary>基础类型参数便于渲染测试用反射直接填样例文案。</summary>
@@ -1025,29 +902,7 @@ namespace AdbDeviceVitals
         /// <summary>把套餐余量拼成气泡可读摘要：只留有剩余的包 + 话费，避免文本过长。</summary>
         private static string FormatBroadnetTraffic(BroadnetTraffic traffic)
         {
-            if (traffic == null || traffic.Packages.Count == 0)
-                return "已登录，但暂时读不到套餐数据；可能是站点临时风控或页面改版，请稍后重试。";
-
-            System.Text.StringBuilder sb = new System.Text.StringBuilder();
-            if (!string.IsNullOrEmpty(traffic.MonthlyUsed))
-                sb.Append("本月已用 ").Append(traffic.MonthlyUsed).Append('\n');
-            if (!string.IsNullOrEmpty(traffic.Balance))
-                sb.Append("话费余额 ").Append(traffic.Balance).Append(" 元\n");
-            int shown = 0;
-            foreach (BroadnetPackage pkg in traffic.Packages)
-            {
-                // 结转的过期包（剩余 0）不展示，只留真正还能用的流量。
-                double remain;
-                if (!double.TryParse(pkg.Remain, System.Globalization.NumberStyles.Float,
-                        System.Globalization.CultureInfo.InvariantCulture, out remain) || remain <= 0)
-                    continue;
-                string name = pkg.Name.Length > 16 ? pkg.Name.Substring(0, 16) + "…" : pkg.Name;
-                sb.Append(name).Append(" 剩余 ").Append(pkg.Remain).Append(' ').Append(pkg.Unit)
-                  .Append(" / 共 ").Append(pkg.Total).Append('\n');
-                shown++;
-            }
-            if (shown == 0) sb.Append("当前没有可用流量包（剩余均为 0）\n");
-            return sb.ToString().TrimEnd('\n');
+            return CarrierTrafficCoordinator.FormatBalloonSummary(traffic);
         }
 
         private void CopyLatestSmsCode()
@@ -1332,346 +1187,6 @@ namespace AdbDeviceVitals
             card.Detail.Text = detail;
         }
 
-        private bool CanChangeTether(string serial, bool enable)
-        {
-            if (_quotaLifetime.IsCancellationRequested) return false;
-            if (!AppSettings.AutoEnableUsbTethering && !AppSettings.AutoRecoverUsbTethering) return false;
-            if (!enable)
-            {
-                string ready = _readyUsbSerial;
-                if (serial != _sharingTarget && _retireUsb.ContainsKey(serial)) return true;
-                return _quota.IsLow(serial) || (AppSettings.AutoEnableUsbTethering && ready.Length > 0
-                    && ready == _sharingTarget && !_quota.IsLow(ready)
-                    && !string.Equals(ready, serial, StringComparison.OrdinalIgnoreCase));
-            }
-            return string.Equals(serial, _sharingTarget, StringComparison.OrdinalIgnoreCase) && !_quota.IsLow(serial);
-        }
-
-        private void ReconcileSharing(DeviceSnapshot snapshot)
-        {
-            var low = _quota.LowOnlineSerials();
-            bool automatic = AppSettings.AutoEnableUsbTethering || AppSettings.AutoRecoverUsbTethering;
-            if (!automatic) low.Clear();
-            string next = snapshot.Connected && !low.Contains(snapshot.DeviceSerial) ? snapshot.DeviceSerial : string.Empty;
-            if (!string.Equals(next, _sharingTarget, StringComparison.OrdinalIgnoreCase))
-            {
-                CancelPcHotspot();
-                _pcHotspotStartPending |= _pcHotspotWasOn || (_sharingReady && AppSettings.AutoStartPcHotspot && !_pcHotspotManualOff);
-                _nextHotspotStart = DateTime.MinValue;
-                _lastPcHotspotPoll = DateTime.MinValue;
-                _sharingTarget = next;
-                _internet.Select(next);
-                _retireUsb.TryRemove(next, out _);
-                if (next.Length > 0 && _verifiedCandidate == next)
-                    _internet.Observe(UsbInternetState.Internet, DateTime.UtcNow, false);
-                _verifiedCandidate = "";
-                CancelUsbTethering();
-                CancelUsbTetherWatchdog();
-                if (_sharingReady && next.Length > 0) StartUsbTethering();
-            }
-
-            _readyUsbSerial = snapshot.UsbTetheringActive && (!NeedsInternetVerification(next) || _internet.Ready(next))
-                ? next : string.Empty;
-            var toStop = low;
-            if (automatic)
-                foreach (string serial in _quota.OtherOnlineDevices(next))
-                    if (_retireUsb.ContainsKey(serial)) toStop.Add(serial);
-            // 新机进入 TetheredState 后再收起其他受管手机的共享，低余量设备则立即停用。
-            if (AppSettings.AutoEnableUsbTethering && _readyUsbSerial.Length > 0)
-                toStop.UnionWith(_quota.OtherOnlineDevices(next));
-            foreach (string serial in new List<string>(_nextUsbStopCheck.Keys))
-                if (!toStop.Contains(serial)) _nextUsbStopCheck.Remove(serial);
-            foreach (string serial in toStop)
-            {
-                if (_nextUsbStopCheck.TryGetValue(serial, out DateTime nextCheck) && nextCheck > DateTime.UtcNow) continue;
-                if (_stoppingUsb.Add(serial)) _ = StopUnusedTetherAsync(serial);
-            }
-        }
-
-        private async Task StopUnusedTetherAsync(string serial)
-        {
-            try
-            {
-                var result = await _tether.SetEnabledAsync(false, _quotaLifetime.Token, serial);
-                if (_shutdownDone || !result.Completed) return;
-                if (result.Succeeded) _retireUsb.TryRemove(serial, out _);
-                if (result.Changed || !result.Succeeded)
-                    Notify(_quota.IsLow(serial) ? "剩余流量低于阈值" : "USB 共享设备切换", DeviceSelection.ShortSerial(serial) + " · " + result.Message,
-                        result.Succeeded ? WF.ToolTipIcon.Info : WF.ToolTipIcon.Warning);
-            }
-            finally
-            {
-                _stoppingUsb.Remove(serial);
-                _nextUsbStopCheck[serial] = DateTime.UtcNow.AddMinutes(1);
-            }
-        }
-
-        private void OnNetworkStatusChanged(object sender) => Interlocked.Exchange(ref _networkChanged, 1);
-
-        private bool NeedsInternetVerification(string serial) => AppSettings.AutoRecoverUsbTethering &&
-            ManagedDeviceStore.Find(AppSettings.ManagedDeviceList, serial) != null;
-
-        private async Task CheckUsbInternetAsync(DeviceSnapshot snapshot)
-        {
-            string primary = _sharingTarget;
-            if (!_sharingReady || !snapshot.Connected || !snapshot.UsbTetheringActive || primary != snapshot.DeviceSerial ||
-                ManagedDeviceStore.Find(AppSettings.ManagedDeviceList, primary) == null || _usbTetherRunning || _usbWatchdogRunning) return;
-            if (!_internet.Due(DateTime.UtcNow, Interlocked.Exchange(ref _networkChanged, 0) != 0)) return;
-            using var source = CancellationTokenSource.CreateLinkedTokenSource(_quotaLifetime.Token);
-            _internetRun = source;
-            var token = source.Token;
-            try
-            {
-                UsbInternetState before = _internet.State;
-                var state = await ProbeInternetAsync(primary, token);
-                token.ThrowIfCancellationRequested();
-                if (primary != _sharingTarget) return;
-                bool recover = _internet.Observe(state, DateTime.UtcNow,
-                    AppSettings.AutoRecoverUsbTethering && !_quota.IsLow(primary) && _stoppingUsb.Count == 0);
-                if (before != state) new TetherLog().Write("Windows USB internet " + primary + " " + state);
-                if (!recover) return;
-                _pcHotspotStartPending |= _pcHotspotWasOn && !_pcHotspotManualOff;
-                string problem = state == UsbInternetState.GatewayUnavailable
-                    ? "Windows USB 网卡或网关不可达，正在重启这台手机的 USB 共享"
-                    : "USB 网卡公网探测失败，" + await UsbInternetProbe.PhoneNetworkAsync(_adb, primary) +
-                        "，手机共享上游为 " + (string.IsNullOrEmpty(snapshot.UpstreamInterface) ? "未知" : snapshot.UpstreamInterface);
-                token.ThrowIfCancellationRequested();
-                _anomalies.Report(DeviceSelection.ShortSerial(primary), "USB 共享无法联网", problem, DateTimeOffset.UtcNow);
-                ConnectionStatus.Text = "● 手机在线 · USB 共享已开启 · 电脑无互联网";
-                ConnectionStatus.Foreground = Orange;
-                var online = _quota.OtherOnlineDevices(primary);
-                var alternatives = new List<string>();
-                foreach (var device in AppSettings.ManagedDeviceList)
-                    if (online.Contains(device.Serial) && !_quota.IsLow(device.Serial)) alternatives.Add(device.Serial);
-
-                bool Allowed(string serial) => !token.IsCancellationRequested && primary == _sharingTarget &&
-                    AppSettings.AutoRecoverUsbTethering && !_quota.IsLow(serial);
-                async Task<bool> Change(string serial, bool enable)
-                {
-                    bool rollback = !enable && serial != primary;
-                    if (rollback) _retireUsb.TryAdd(serial, 0);
-                    bool Guard() => rollback ? !_shutdownDone && _sharingTarget != serial : Allowed(serial);
-                    var result = await _tether.ChangeForInternetRecoveryAsync(serial, enable, Guard,
-                        rollback ? _quotaLifetime.Token : token);
-                    if (rollback && result.Succeeded) _retireUsb.TryRemove(serial, out _);
-                    return result.Succeeded;
-                }
-                async Task<bool> Verify(string serial)
-                {
-                    // 手机开启 RNDIS 到 Windows 完成 DHCP 有间隔。
-                    var timeout = Stopwatch.StartNew();
-                    do
-                    {
-                        if (!Allowed(serial)) return false;
-                        if (await ProbeInternetAsync(serial, token) == UsbInternetState.Internet) return Allowed(serial);
-                        await Task.Delay(2000, token);
-                    } while (timeout.Elapsed < TimeSpan.FromSeconds(25));
-                    return false;
-                }
-                string selected = await _internet.RecoverAsync(primary, state, alternatives, Change, Verify, token);
-                token.ThrowIfCancellationRequested();
-                if (selected == primary)
-                    _internet.Observe(UsbInternetState.Internet, DateTime.UtcNow, false);
-                else if (selected.Length > 0)
-                {
-                    _verifiedCandidate = selected;
-                    _retireUsb.TryAdd(primary, 0);
-                }
-                var message = selected.Length == 0 ? "没有验证通过的备用设备，5 分钟后再尝试恢复。" :
-                    selected == primary ? "已验证当前 USB 网卡恢复联网。" :
-                    "已验证备用设备 " + DeviceSelection.ShortSerial(selected) + " 可以联网，切换共享。";
-                new TetherLog().Write("Windows USB recovery " + primary + " " + message);
-                Notify("USB 联网检测", message, selected.Length == 0 ? WF.ToolTipIcon.Warning : WF.ToolTipIcon.Info);
-            }
-            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-            catch (Exception ex) { new TetherLog().Write("Windows USB recovery failed: " + ex.Message); }
-            finally { _internetRun = null; }
-        }
-
-        private static async Task<UsbInternetState> ProbeInternetAsync(string serial, CancellationToken token)
-        {
-            try { return await Task.Run(() => UsbInternetProbe.CheckAsync(serial, token), token); }
-            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-            catch (Exception ex)
-            {
-                new TetherLog().Write("Windows USB probe unavailable: " + ex.Message);
-                return UsbInternetState.Unknown;
-            }
-        }
-
-        private void CheckUsbTetherWatchdog(DeviceSnapshot snapshot)
-        {
-            bool busy = !_sharingReady || !CanChangeTether(snapshot.DeviceSerial, true) || _usbTetherRunning || _usbWatchdogRunning;
-            bool recover = _usbWatchdog.Observe(snapshot, DateTime.UtcNow,
-                AppSettings.AutoRecoverUsbTethering, AppSettings.AutoEnableUsbTethering, busy);
-            if (recover) StartUsbTetherRecovery();
-        }
-
-        private async void StartUsbTetherRecovery()
-        {
-            if (_usbWatchdogRunning || _usbTetherRunning) return;
-            _usbWatchdogRunning = true;
-            CancellationTokenSource source = new CancellationTokenSource();
-            _usbWatchdogCancellation = source;
-            string serial = _sharingTarget;
-            _anomalies.Report(DeviceSelection.ShortSerial(serial), "USB 共享中断", "检测到共享断开，正在自动恢复。", DateTimeOffset.UtcNow);
-            Notify("USB 网络共享", "检测到网络共享已断开，正在尝试重新开启。", WF.ToolTipIcon.Info);
-            try
-            {
-                UsbTetherResult result = await Task.Run(
-                    delegate { return _tether.SetEnabledAsync(true, source.Token, serial); });
-                if (source.IsCancellationRequested || !ReferenceEquals(_usbWatchdogCancellation, source)) return;
-                ShowUsbWatchdogResult(result);
-            }
-            catch (Exception ex)
-            {
-                if (ReferenceEquals(_usbWatchdogCancellation, source))
-                    ShowUsbWatchdogResult(UsbTetherResult.Failed(ex.Message));
-            }
-        }
-
-        private void ShowUsbWatchdogResult(UsbTetherResult result)
-        {
-            _usbWatchdogRunning = false;
-            if (!result.Completed) return;
-            if (result.Succeeded)
-            {
-                _usbWatchdogFailureNotified = false;
-                if (result.Changed) Notify("USB 网络共享", "已自动恢复 USB 网络共享。", WF.ToolTipIcon.Info);
-            }
-            else
-            {
-                _anomalies.Report(DeviceSelection.ShortSerial(_sharingTarget), "USB 共享恢复失败", result.Message, DateTimeOffset.UtcNow);
-                if (!_usbWatchdogFailureNotified)
-                {
-                    Notify("USB 网络共享", "自动恢复失败：" + result.Message + "。稍后会再试。", WF.ToolTipIcon.Warning);
-                    _usbWatchdogFailureNotified = true;
-                }
-            }
-        }
-
-        private void CancelUsbTetherWatchdog()
-        {
-            _usbWatchdogRunning = false;
-            CancellationTokenSource source = _usbWatchdogCancellation;
-            _usbWatchdogCancellation = null;
-            if (source == null) return;
-            try { source.Cancel(); } catch (ObjectDisposedException) { }
-        }
-
-        private async void StartUsbTethering()
-        {
-            CancelUsbTethering();
-            if (!AppSettings.AutoEnableUsbTethering) return;
-
-            CancellationTokenSource source = new CancellationTokenSource();
-            _tetherCancellation = source;
-            string serial = _sharingTarget;
-            _usbTetherRunning = true;
-            try
-            {
-                UsbTetherResult result = await Task.Run(
-                    delegate { return _tether.EnsureAsync(source.Token, serial); });
-                if (source.IsCancellationRequested || !ReferenceEquals(_tetherCancellation, source)) return;
-                ShowTetherResult(result);
-            }
-            catch (Exception ex)
-            {
-                if (ReferenceEquals(_tetherCancellation, source)) ShowTetherResult(UsbTetherResult.Failed(ex.Message));
-            }
-        }
-
-        private void ShowTetherResult(UsbTetherResult result)
-        {
-            _usbTetherRunning = false;
-            if (!result.Completed) return;
-            if (!result.Succeeded)
-            {
-                _anomalies.Report(DeviceSelection.ShortSerial(_sharingTarget), "USB 共享开启失败", result.Message, DateTimeOffset.UtcNow);
-                Notify("USB 网络共享", result.Message, WF.ToolTipIcon.Warning);
-            }
-            else if (result.Changed) Notify("USB 网络共享", result.Message, WF.ToolTipIcon.Info);
-            RefreshPcHotspotStatus(true);
-        }
-
-        private void CancelUsbTethering()
-        {
-            _usbTetherRunning = false;
-            CancellationTokenSource source = _tetherCancellation;
-            _tetherCancellation = null;
-            if (source == null) return;
-            try { source.Cancel(); } catch (ObjectDisposedException) { }
-        }
-
-        private async Task ChangePcHotspotAsync(bool enable, string serial)
-        {
-            if (_pcHotspotBusy || _shutdownDone) return;
-            _pcHotspotBusy = true;
-            _hotspotRevision++;
-            using var source = new CancellationTokenSource();
-            _pcHotspotCancellation = source;
-            PcHotspotSwitch.IsEnabled = false;
-            try
-            {
-                var result = await Task.Run(() => _pcHotspot.SetEnabledAsync(enable, serial, source.Token));
-                if (source.IsCancellationRequested || _shutdownDone) return;
-                if (result.Succeeded)
-                {
-                    _pcHotspotWasOn = enable;
-                    if (enable) _pcHotspotStartPending = false;
-                }
-                else if (result.Completed)
-                {
-                    _anomalies.Report("本机", "电脑热点切换失败", result.Message, DateTimeOffset.UtcNow);
-                    _nextHotspotStart = DateTime.UtcNow.AddSeconds(30);
-                    Notify("电脑热点", result.Message, WF.ToolTipIcon.Warning);
-                    ShowPcHotspotStatus(result.Message, Orange);
-                }
-            }
-            catch (OperationCanceledException) { }
-            catch (Exception ex) { ShowPcHotspotStatus(PcHotspotService.ExceptionMessage(ex), Orange); }
-            finally
-            {
-                _pcHotspotCancellation = null;
-                _pcHotspotBusy = false;
-            }
-        }
-
-        private async void RefreshPcHotspotStatus(bool force)
-        {
-            if (_shutdownDone || _pcHotspotStatusBusy || _pcHotspotBusy) return;
-            if (!force && DateTime.UtcNow - _lastPcHotspotPoll < TimeSpan.FromSeconds(5)) return;
-            _lastPcHotspotPoll = DateTime.UtcNow;
-            _pcHotspotStatusBusy = true;
-            int revision = _hotspotRevision;
-            string serial = _sharingTarget;
-            try
-            {
-                var snapshot = await Task.Run(() => _pcHotspot.Read(serial));
-                if (_shutdownDone || revision != _hotspotRevision || serial != _sharingTarget) return;
-                ApplyPcHotspotSnapshot(snapshot);
-                if (!snapshot.Supported || !_hasPolled) return;
-                _pcHotspotWasOn = snapshot.State == PcHotspotState.On;
-                var action = snapshot.NextAction(_pcHotspotStartPending);
-                if (action == HotspotAction.Stop)
-                {
-                    _pcHotspotStartPending = true;
-                    // 先关闭来源错误或无法核实的热点。网卡就绪后下一轮再开启。
-                    await ChangePcHotspotAsync(false, serial);
-                }
-                else if (action == HotspotAction.Keep)
-                    _pcHotspotStartPending = false;
-                else if (action == HotspotAction.Start && DateTime.UtcNow >= _nextHotspotStart &&
-                    (!NeedsInternetVerification(serial) || _internet.Ready(serial)))
-                    await ChangePcHotspotAsync(true, serial);
-            }
-            catch (Exception ex)
-            {
-                if (!_shutdownDone) ApplyPcHotspotSnapshot(PcHotspotSnapshot.Unavailable(PcHotspotService.ExceptionMessage(ex)));
-            }
-            finally { _pcHotspotStatusBusy = false; }
-        }
-
         private void ApplyPcHotspotSnapshot(PcHotspotSnapshot snapshot)
         {
             if (!snapshot.Supported)
@@ -1728,26 +1243,13 @@ namespace AdbDeviceVitals
 
         private void SyncPcHotspotSwitch(bool supported, bool on)
         {
-            PcHotspotSwitch.IsEnabled = supported && !_pcHotspotBusy;
+            PcHotspotSwitch.IsEnabled = supported && !_sharing.IsPcHotspotBusy;
             PcHotspotSwitch.IsChecked = supported && on;
         }
 
         private async void PcHotspotSwitch_Click(object sender, RoutedEventArgs e)
         {
-            if (_pcHotspotBusy) return;
-            bool enable = PcHotspotSwitch.IsChecked == true;
-            _pcHotspotManualOff = !enable;
-            _pcHotspotStartPending = enable;
-            _pcHotspotWasOn = false;
-            _nextHotspotStart = DateTime.MinValue;
-            await ChangePcHotspotAsync(enable, _sharingTarget);
-            RefreshPcHotspotStatus(true);
-        }
-
-        private void CancelPcHotspot()
-        {
-            _hotspotRevision++;
-            _pcHotspotCancellation?.Cancel();
+            await _sharing.TogglePcHotspotFromUiAsync(PcHotspotSwitch.IsChecked == true, _hasPolled);
         }
 
         private async void SettingsButton_Click(object sender, RoutedEventArgs e)
@@ -1775,12 +1277,6 @@ namespace AdbDeviceVitals
             if (IsVisible) dialog.Owner = this;
             bool? saved = dialog.ShowDialog();
             if (saved != true || _exitingForUpdate) return;
-            _internetRun?.Cancel();
-            _internet.ClearFailover();
-            _internet.Select("");
-            _verifiedCandidate = "";
-
-            if (!recoverBefore && AppSettings.AutoRecoverUsbTethering) _usbWatchdog.NoteManualOn();
             if (!smsBefore && AppSettings.SmsSyncEnabled) _smsService.ResetBaseline();
             if (smsBefore && !AppSettings.SmsSyncEnabled) _smsErrorNotified = false;
             RefreshSmsPreview();
@@ -1788,12 +1284,7 @@ namespace AdbDeviceVitals
             DeviceSelection.ResetActiveSerial(); // 设置里刚保存了新预设，清掉临时故障转移目标
             _carrierDetector.Invalidate(null); // 设置里可能换了设备/运营商，下轮重新识别
             _autoDetectedSerial = string.Empty;
-            _sharingTarget = string.Empty;
-            CancelUsbTethering();
-            CancelUsbTetherWatchdog();
-            CancelPcHotspot();
-            _pcHotspotManualOff = false;
-            _pcHotspotStartPending = AppSettings.AutoStartPcHotspot || _pcHotspotWasOn;
+            _sharing.ResetAfterSettingsSaved(!recoverBefore && AppSettings.AutoRecoverUsbTethering);
             await RefreshSnapshot(true);
         }
 

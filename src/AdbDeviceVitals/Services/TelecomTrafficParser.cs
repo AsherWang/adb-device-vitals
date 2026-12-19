@@ -36,7 +36,7 @@ namespace AdbDeviceVitals.Services
                     if (usedDedicated > 0 || remainDedicated > 0)
                         result.Packages.Add(MakePackage("专用流量", usedDedicated, remainDedicated));
                     result.MonthlyUsedKb = usedGeneral + usedDedicated;
-                    result.MonthlyUsed = G(result.MonthlyUsedKb);
+                    result.MonthlyUsed = BroadnetTraffic.FormatG(result.MonthlyUsedKb);
                 }
             }
             catch { return null; }
@@ -94,6 +94,53 @@ namespace AdbDeviceVitals.Services
         private static string G(double kb)
         {
             return (kb / 1048576.0).ToString("0.##", CultureInfo.InvariantCulture);
+        }
+
+        internal static BroadnetTraffic ParseDom(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            BroadnetTraffic result = new BroadnetTraffic();
+            try
+            {
+                string json = raw;
+                if (json.StartsWith("\"", StringComparison.Ordinal) && json.EndsWith("\"", StringComparison.Ordinal))
+                    json = JsonSerializer.Deserialize<string>(json) ?? string.Empty;
+                using (JsonDocument doc = JsonDocument.Parse(json))
+                {
+                    JsonElement root = doc.RootElement;
+                    JsonElement value;
+                    if (root.TryGetProperty("phone", out value)) result.Phone = value.GetString() ?? string.Empty;
+                    if (root.TryGetProperty("balance", out value)) result.Balance = value.GetString() ?? string.Empty;
+                    bool anyUsed = false;
+                    JsonElement field;
+                    if (root.TryGetProperty("packages", out value) && value.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (JsonElement item in value.EnumerateArray())
+                        {
+                            BroadnetPackage pkg = new BroadnetPackage();
+                            if (item.TryGetProperty("name", out field)) pkg.Name = field.GetString() ?? string.Empty;
+                            if (item.TryGetProperty("used", out field)) pkg.Used = field.GetString() ?? string.Empty;
+                            if (item.TryGetProperty("remain", out field)) pkg.Remain = field.GetString() ?? string.Empty;
+                            if (item.TryGetProperty("total", out field)) pkg.Total = field.GetString() ?? string.Empty;
+                            if (item.TryGetProperty("unit", out field)) pkg.Unit = field.GetString() ?? string.Empty;
+                            if (string.IsNullOrWhiteSpace(pkg.Unit)) pkg.Unit = "G";
+
+                            if (BroadnetPackage.TryParseKb(pkg.Used, pkg.Unit, out double usedKb) && usedKb >= 0)
+                            {
+                                anyUsed = true;
+                                pkg.UsedKb = usedKb;
+                            }
+                            pkg.RemainKb = BroadnetPackage.TryParseKb(pkg.Remain, pkg.Unit, out double remainKb) ? remainKb : double.NaN;
+                            pkg.TotalKb = BroadnetPackage.TryParseKb(pkg.Total, pkg.Unit, out double totalKb) ? totalKb : 0;
+                            result.MonthlyUsedKb += pkg.UsedKb;
+                            result.Packages.Add(pkg);
+                        }
+                    }
+                    result.MonthlyUsed = anyUsed ? BroadnetTraffic.FormatG(result.MonthlyUsedKb) : string.Empty;
+                }
+                return result;
+            }
+            catch { return null; }
         }
 
         private static bool TryGet(JsonElement el, string name, out JsonElement value)

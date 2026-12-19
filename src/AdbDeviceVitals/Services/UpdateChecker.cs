@@ -8,6 +8,7 @@ using System.Net.Http;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -81,14 +82,73 @@ namespace AdbDeviceVitals.Services
             }
         }
 
-        public static Task<UpdateCheckResult> CheckAsync()
+        public static async Task<UpdateCheckResult> CheckAsync()
         {
-            return Task.Run(new Func<UpdateCheckResult>(Check));
+            try
+            {
+                EnsureTls();
+                string json = await DownloadStringAsync(LatestReleaseUrl, 20000).ConfigureAwait(false);
+                string tag = ParseLatestTag(json);
+                if (tag.Length == 0) return UpdateCheckResult.Failed("无法读取版本信息。");
+                Version ignored;
+                if (!TryParseReleaseVersion(tag, out ignored)) return UpdateCheckResult.Failed("无法识别版本号 " + tag + "。");
+                string page = ReleasePage(tag);
+                return IsNewerVersion(tag, CurrentVersion)
+                    ? UpdateCheckResult.Available(tag, page)
+                    : UpdateCheckResult.Current(tag, page);
+            }
+            catch (OperationCanceledException)
+            {
+                return UpdateCheckResult.Failed("连接更新服务器超时。");
+            }
+            catch (Exception ex)
+            {
+                return UpdateCheckResult.Failed(ShortError(ex));
+            }
         }
 
-        public static Task PrepareReplacementAsync(string tag)
+        public static async Task PrepareReplacementAsync(string tag)
         {
-            return Task.Run(delegate { PrepareReplacement(tag); });
+            Version ignored;
+            if (!TryParseReleaseVersion(tag, out ignored)) throw new InvalidOperationException("无法识别版本号。");
+
+            string destination = Process.GetCurrentProcess().MainModule.FileName;
+            if (IsDevelopmentBuild(destination)) throw new InvalidOperationException("开发目录中的程序不能原地更新。");
+            EnsureWritable(destination);
+            EnsureTls();
+
+            string staging = Path.Combine(Path.GetTempPath(), "AdbDeviceVitals-update-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(staging);
+            try
+            {
+                string zipPath = Path.Combine(staging, PackageFileName);
+                string sumsPath = Path.Combine(staging, "SHA256SUMS.txt");
+                await DownloadFileAsync(DownloadUrl(tag, "SHA256SUMS.txt"), sumsPath, 20000).ConfigureAwait(false);
+                await DownloadFileAsync(DownloadUrl(tag, PackageFileName), zipPath, 60000).ConfigureAwait(false);
+                string actualHash = ComputeSha256(zipPath);
+                string sums = File.ReadAllText(sumsPath, Encoding.UTF8);
+                if (!HashMatches(sums, PackageFileName, actualHash))
+                    throw new InvalidOperationException("更新包校验失败。");
+
+                ExtractPackage(zipPath, staging);
+                string newExecutable = Path.Combine(staging, "AdbDeviceVitals.exe");
+                if (!File.Exists(newExecutable) || new FileInfo(newExecutable).Length == 0)
+                    throw new InvalidOperationException("更新包中没有找到程序文件。");
+
+                string scriptPath = Path.Combine(Path.GetTempPath(), "AdbDeviceVitals-update-" + Guid.NewGuid().ToString("N") + ".ps1");
+                File.WriteAllText(scriptPath, BuildScript(Process.GetCurrentProcess().Id, destination, staging, scriptPath), new UTF8Encoding(true));
+                StartReplacementScript(scriptPath);
+            }
+            catch (OperationCanceledException)
+            {
+                try { Directory.Delete(staging, true); } catch { }
+                throw new TimeoutException("下载更新包超时，请稍后重试。");
+            }
+            catch
+            {
+                try { Directory.Delete(staging, true); } catch { }
+                throw;
+            }
         }
 
         public static bool ShouldCheckAutomatically(string path)
@@ -127,6 +187,24 @@ namespace AdbDeviceVitals.Services
             return Version.TryParse(value, out version);
         }
 
+        internal static string ParseLatestTag(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return string.Empty;
+            try
+            {
+                using (JsonDocument doc = JsonDocument.Parse(json))
+                {
+                    if (doc.RootElement.ValueKind != JsonValueKind.Object) return string.Empty;
+                    if (!doc.RootElement.TryGetProperty("tag_name", out JsonElement tagEl)) return string.Empty;
+                    return tagEl.ValueKind == JsonValueKind.String ? (tagEl.GetString() ?? string.Empty).Trim() : string.Empty;
+                }
+            }
+            catch (JsonException)
+            {
+                return string.Empty;
+            }
+        }
+
         public static bool HashMatches(string sumsText, string fileName, string actualHash)
         {
             string[] lines = (sumsText ?? string.Empty).Replace("\r", string.Empty).Split('\n');
@@ -149,67 +227,6 @@ namespace AdbDeviceVitals.Services
             if (string.IsNullOrWhiteSpace(releasePage)) return;
             // .NET Core 起 Process.Start(string) 默认不走 Shell，打开 URL 必须显式指定。
             Process.Start(new ProcessStartInfo(releasePage) { UseShellExecute = true });
-        }
-
-        private static UpdateCheckResult Check()
-        {
-            try
-            {
-                EnsureTls();
-                string json = DownloadString(LatestReleaseUrl, 20000);
-                Match tagMatch = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
-                if (!tagMatch.Success) return UpdateCheckResult.Failed("无法读取版本信息。");
-                string tag = tagMatch.Groups[1].Value.Trim();
-                Version ignored;
-                if (!TryParseReleaseVersion(tag, out ignored)) return UpdateCheckResult.Failed("无法识别版本号 " + tag + "。");
-                string page = ReleasePage(tag);
-                return IsNewerVersion(tag, CurrentVersion)
-                    ? UpdateCheckResult.Available(tag, page)
-                    : UpdateCheckResult.Current(tag, page);
-            }
-            catch (Exception ex)
-            {
-                return UpdateCheckResult.Failed(ShortError(ex));
-            }
-        }
-
-        private static void PrepareReplacement(string tag)
-        {
-            Version ignored;
-            if (!TryParseReleaseVersion(tag, out ignored)) throw new InvalidOperationException("无法识别版本号。");
-
-            string destination = Process.GetCurrentProcess().MainModule.FileName;
-            if (IsDevelopmentBuild(destination)) throw new InvalidOperationException("开发目录中的程序不能原地更新。");
-            EnsureWritable(destination);
-            EnsureTls();
-
-            string staging = Path.Combine(Path.GetTempPath(), "AdbDeviceVitals-update-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(staging);
-            try
-            {
-                string zipPath = Path.Combine(staging, PackageFileName);
-                string sumsPath = Path.Combine(staging, "SHA256SUMS.txt");
-                DownloadFile(DownloadUrl(tag, "SHA256SUMS.txt"), sumsPath, 20000);
-                DownloadFile(DownloadUrl(tag, PackageFileName), zipPath, 60000);
-                string actualHash = ComputeSha256(zipPath);
-                string sums = File.ReadAllText(sumsPath, Encoding.UTF8);
-                if (!HashMatches(sums, PackageFileName, actualHash))
-                    throw new InvalidOperationException("更新包校验失败。");
-
-                ExtractPackage(zipPath, staging);
-                string newExecutable = Path.Combine(staging, "AdbDeviceVitals.exe");
-                if (!File.Exists(newExecutable) || new FileInfo(newExecutable).Length == 0)
-                    throw new InvalidOperationException("更新包中没有找到程序文件。");
-
-                string scriptPath = Path.Combine(Path.GetTempPath(), "AdbDeviceVitals-update-" + Guid.NewGuid().ToString("N") + ".ps1");
-                File.WriteAllText(scriptPath, BuildScript(Process.GetCurrentProcess().Id, destination, staging, scriptPath), new UTF8Encoding(true));
-                StartReplacementScript(scriptPath);
-            }
-            catch
-            {
-                try { Directory.Delete(staging, true); } catch { }
-                throw;
-            }
         }
 
         private static void ExtractPackage(string zipPath, string staging)
@@ -290,37 +307,42 @@ namespace AdbDeviceVitals.Services
             // .NET 10 的 HttpClient 默认使用系统 TLS 策略，不再需要手动设置 SecurityProtocol。
         }
 
-        private static string DownloadString(string url, int timeoutMs)
+        private static async Task<string> DownloadStringAsync(string url, int timeoutMs)
         {
             using (CancellationTokenSource cancellation = new CancellationTokenSource(timeoutMs))
-            using (HttpResponseMessage response = Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellation.Token)
-                .GetAwaiter().GetResult())
+            using (HttpResponseMessage response = await Client.GetAsync(
+                url, HttpCompletionOption.ResponseHeadersRead, cancellation.Token).ConfigureAwait(false))
             {
                 response.EnsureSuccessStatusCode();
-                return response.Content.ReadAsStringAsync(cancellation.Token).GetAwaiter().GetResult();
+                return await response.Content.ReadAsStringAsync(cancellation.Token).ConfigureAwait(false);
             }
         }
 
-        private static void DownloadFile(string url, string path, int timeoutMs)
+        private static async Task DownloadFileAsync(string url, string path, int timeoutMs)
         {
             using (CancellationTokenSource cancellation = new CancellationTokenSource(timeoutMs))
-            using (HttpResponseMessage response = Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellation.Token)
-                .GetAwaiter().GetResult())
+            using (HttpResponseMessage response = await Client.GetAsync(
+                url, HttpCompletionOption.ResponseHeadersRead, cancellation.Token).ConfigureAwait(false))
             {
                 response.EnsureSuccessStatusCode();
-                using (Stream input = response.Content.ReadAsStreamAsync(cancellation.Token).GetAwaiter().GetResult())
-                using (FileStream output = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
+                using (Stream input = await response.Content.ReadAsStreamAsync(cancellation.Token).ConfigureAwait(false))
+                using (FileStream output = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
                 {
-                    byte[] buffer = new byte[81920];
-                    int total = 0;
-                    int read;
-                    while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
-                    {
-                        total += read;
-                        if (total > MaxPackageBytes) throw new InvalidOperationException("更新包过大。");
-                        output.Write(buffer, 0, read);
-                    }
+                    await CopyStreamWithLimitAsync(input, output, MaxPackageBytes, cancellation.Token).ConfigureAwait(false);
                 }
+            }
+        }
+
+        internal static async Task CopyStreamWithLimitAsync(Stream input, Stream output, int maxBytes, CancellationToken token)
+        {
+            byte[] buffer = new byte[81920];
+            int total = 0;
+            int read;
+            while ((read = await input.ReadAsync(buffer.AsMemory(0, buffer.Length), token).ConfigureAwait(false)) > 0)
+            {
+                total += read;
+                if (total > maxBytes) throw new InvalidOperationException("更新包过大。");
+                await output.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
             }
         }
 

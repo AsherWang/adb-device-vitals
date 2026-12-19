@@ -25,6 +25,8 @@ namespace AdbDeviceVitals
 
         private readonly CarrierDetector _detector;
         private readonly ManagedDevice _existing;
+        private int _probeVersion;
+        private bool _closed;
 
         /// <summary>保存后的设备；取消或移除时为 null。</summary>
         public ManagedDevice Result { get; private set; }
@@ -88,15 +90,17 @@ namespace AdbDeviceVitals
                 if (DeviceBox.Items.Count > 0) DeviceBox.SelectedIndex = 0;
                 else OkButton.IsEnabled = false;
 
-                // 自动探测的结果作为默认值，用户可改。
+                // 自动探测的结果作为默认值，用户可改；切换候选设备时自动重探新设备。
                 CarrierBox.SelectedIndex = (int)detectedCarrier;
                 SetSlot(ManagedDevice.AutoSlot);
                 PriorityBox.Text = defaultPriority.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 ProbeText.Text = DeviceBox.Items.Count == 0
                     ? "没有可添加的在线设备。已加入的设备不会重复出现。"
                     : "运营商与卡槽已按当前 SIM 自动填入，可手动修改。";
-                if (DeviceBox.Items.Count > 0) _ = ProbeAsync();
+                DeviceBox.SelectionChanged += DeviceBox_SelectionChanged;
+                if (DeviceBox.Items.Count > 0) _ = ProbeAsync(false);
             }
+            Closed += delegate { _closed = true; _probeVersion++; };
         }
 
         private void SetSlot(int slot)
@@ -112,13 +116,29 @@ namespace AdbDeviceVitals
             SlotBox.SelectedIndex = index;
         }
 
-        private async Task ProbeAsync()
+        private void DeviceBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_existing != null) return;
+            _ = ProbeAsync(true);
+        }
+
+        private async Task ProbeAsync(bool resetBeforeProbe)
         {
             string serial = _existing != null ? _existing.Serial : SelectedSerial();
+            int probeId = ++_probeVersion;
+            if (resetBeforeProbe)
+            {
+                CarrierBox.SelectedIndex = (int)TrafficCarrier.None;
+                SetSlot(ManagedDevice.AutoSlot);
+            }
             if (string.IsNullOrEmpty(serial) || _detector == null) return;
             ProbeText.Text = "正在探测 SIM 与数据卡槽…";
             TrafficCarrier carrier = await _detector.DetectAsync(serial).ConfigureAwait(true);
             int slot = await _detector.DetectDataSlotAsync(serial).ConfigureAwait(true);
+            if (_closed || probeId != _probeVersion) return;
+            string currentSerial = _existing != null ? _existing.Serial : SelectedSerial();
+            if (!string.Equals(serial, currentSerial, StringComparison.OrdinalIgnoreCase)) return;
+
             if (carrier != TrafficCarrier.None) CarrierBox.SelectedIndex = (int)carrier;
             if (slot >= 0) SetSlot(slot);
             ProbeText.Text = carrier == TrafficCarrier.None && slot < 0
@@ -137,7 +157,7 @@ namespace AdbDeviceVitals
         private async void ProbeButton_Click(object sender, RoutedEventArgs e)
         {
             ProbeButton.IsEnabled = false;
-            try { await ProbeAsync(); }
+            try { await ProbeAsync(false); }
             finally { ProbeButton.IsEnabled = true; }
         }
 

@@ -10,10 +10,41 @@ namespace AdbDeviceVitals.Controls
 {
     public sealed class MonthlyUsageChart : FrameworkElement
     {
-        private static readonly Pen Actual = new(new SolidColorBrush(Color.FromRgb(32, 139, 202)), 2);
-        private static readonly Brush DailyBar = new SolidColorBrush(Color.FromArgb(155, 216, 153, 64));
+        private static readonly Pen Actual = CreateActualPen();
+        private static readonly Brush DailyBar = CreateDailyBarBrush();
         private static readonly Typeface Font = new("Segoe UI");
         private UsageStats _stats;
+        private Brush _cachedForeground;
+        private Pen _gridPen;
+        private Pen _referencePen;
+
+        private void EnsureForegroundPens(Brush foreground)
+        {
+            if (ReferenceEquals(foreground, _cachedForeground) && _gridPen != null && _referencePen != null) return;
+            _cachedForeground = foreground;
+            var grid = new Pen(foreground, 1);
+            if (grid.CanFreeze) grid.Freeze();
+            _gridPen = grid;
+            var reference = new Pen(foreground, 1.4) { DashStyle = DashStyles.Dash };
+            if (reference.CanFreeze) reference.Freeze();
+            _referencePen = reference;
+        }
+
+        private static Pen CreateActualPen()
+        {
+            var brush = new SolidColorBrush(Color.FromRgb(32, 139, 202));
+            brush.Freeze();
+            var pen = new Pen(brush, 2);
+            pen.Freeze();
+            return pen;
+        }
+
+        private static Brush CreateDailyBarBrush()
+        {
+            var brush = new SolidColorBrush(Color.FromArgb(155, 216, 153, 64));
+            brush.Freeze();
+            return brush;
+        }
 
         internal void SetStats(UsageStats stats)
         {
@@ -49,13 +80,13 @@ namespace AdbDeviceVitals.Controls
             var plot = new Rect(left, 10, Math.Max(1, ActualWidth - left - AxisWidth(dailyMax)), ActualHeight - 34);
             double X(DateTime date) => plot.Left + plot.Width * ((date - start) / (end - start));
             double Y(double g) => max > 0 ? plot.Bottom - plot.Height * (g / max) : plot.Bottom;
-            var grid = new Pen(foreground, 1);
+            EnsureForegroundPens(foreground);
             for (int i = 0; i <= 2; i++)
             {
                 double g = max * i / 2;
                 double y = plot.Bottom - plot.Height * i / 2;
                 drawing.PushOpacity(0.16);
-                drawing.DrawLine(grid, new Point(plot.Left, y), new Point(plot.Right, y));
+                drawing.DrawLine(_gridPen, new Point(plot.Left, y), new Point(plot.Right, y));
                 drawing.Pop();
                 if (max > 0 || i == 0)
                 {
@@ -87,9 +118,8 @@ namespace AdbDeviceVitals.Controls
 
             if (_stats.AllowanceG is double budget)
             {
-                var reference = new Pen(foreground, 1.4) { DashStyle = DashStyles.Dash };
                 drawing.PushOpacity(0.65);
-                drawing.DrawLine(reference, new Point(plot.Left, Y(budget)), plot.BottomRight);
+                drawing.DrawLine(_referencePen, new Point(plot.Left, Y(budget)), plot.BottomRight);
                 drawing.Pop();
             }
             Point? previous = null;

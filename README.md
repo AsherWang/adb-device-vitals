@@ -74,13 +74,27 @@
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
   "AdbDirectory": "",
   "TargetDeviceSerial": "",
+  "DevicePriority": "",
+  "CarrierByDevice": "",
+  "ManagedDevices": "",
+  "Devices": [
+    {
+      "Serial": "your-device-serial",
+      "Slot": -1,
+      "Priority": 1,
+      "Carrier": "Broadnet",
+      "MeteredOnUsb": true,
+      "AutoScreenOff": false,
+      "RemainingThresholdG": 5
+    }
+  ],
   "RunAtStartup": false,
   "AutoEnableUsbTethering": false,
-  "AutoRecoverUsbTethering": false,
   "AutoStartPcHotspot": false,
+  "AutoRecoverUsbTethering": false,
   "SmsSyncEnabled": false,
   "SmsToastEnabled": true,
   "SmsSenderFilter": "",
@@ -88,7 +102,7 @@
 }
 ```
 
-程序只在启动、打开设置和保存设置时读写文件；`DeviceMonitor` 每 2.5 秒的轮询读的是内存缓存，不会反复碰磁盘。写入时先写同目录临时文件再整体替换，避免留下半截 JSON。设置页保存后立即生效；程序运行时手改文件，下次打开设置会重新读取。
+程序只在启动、打开设置和保存设置时读写文件；`DeviceMonitor` 每 2.5 秒的轮询读的是内存缓存，不会反复碰磁盘。`SettingsFile` 使用 `System.Text.Json` 读写 Schema 2 标准 JSON（文件被手改损坏时会回退容错正则提取，保住其余合法字段）；结构化 `Devices` 数组优先于旧版 `ManagedDevices` 管道串，同时保留旧字段同步输出便于回滚兼容。写入时先写同目录临时文件再整体替换，避免留下半截 JSON。设置页保存后立即生效；程序运行时手改文件，下次打开设置会重新读取。
 
 从 0.0.6 及更早版本升级时，首次启动会把 `HKCU\Software\AdbDeviceVitals` 里的旧值迁移过来，并在旧键写一个 `MigratedTo` 标记，保证只迁移一次：之后删掉 `settings.json` 就等于重置，不会被旧值重新灌回。旧键的值保留不动，回滚到旧版本仍可用。某字段写坏了只影响那一项，其余配置照常读取。
 
@@ -96,6 +110,8 @@
 
 - **开机自启**仍要写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，那是 Windows 的启动登记机制，不是配置。开关的真值在 `settings.json` 里，程序启动时会按它校正登记路径。
 - CSV 日志与 `tether.log` 仍在 `%LOCALAPPDATA%\AdbDeviceVitals\logs`，没有跟着迁移。两者都用进程级互斥 + `FileShare.ReadWrite` 追加写入并带短重试；即使文件正被记事本、杀毒软件或旧进程瞬时独占，也只会丢这一行日志，不会影响 USB 共享、电脑热点和状态采集，更不会弹出错误提示。
+- 新生成的每日 CSV 日志额外记录 `device_serial` 与 `usb_tether_clients` 两列，方便多机切换后区分来源设备（升级当天已有的旧 13 列 CSV 会继续按 13 列追加，不串列）。
+- `tether.log` 以及 `~/adb-device-vitals/` 下的 `*-trace.log` / `*-error.log` 统一启用定长滚动（超过 1 MB 自动按完整行保留尾部 512 KB），避免长期常驻导致日志膨胀。
 
 ## USB 网络共享掉线自动恢复
 
@@ -143,13 +159,15 @@ USB 网络共享切换后网卡会重新枚举，Windows 还要做一轮连通�
 
 多设备时沿用设置里的「目标设备」，只对那台手机查询；预设设备不在线就不查。判定与去重细节见 `docs/roadmap.md` 的「实现说明：短信通知同步」。
 
-## 中国广电流量查询
+## 运营商套餐余量查询（中国广电 / 中国电信）
 
-点击首行第二张「剩余流量」卡片，或从托盘菜单「广电流量查询」进入。**首次使用**会弹出一个 WebView 窗口打开 `www.10099.com.cn/login.html`：
+点击首行第二张「剩余流量」卡片，或从托盘菜单「流量余量查询」进入。程序支持中国广电（10099）与中国电信（189.cn）双运营商：按当前设备的 SIM PLMN 自动识别（46015 广电 / 46011 电信），也可在受管设备里手动指定。两家会话共用 `WebViewCarrierSessionService` 基类并分别保活，详情弹窗用两个 Tab 展示账户余额、当月已用、流量包明细、当月余量/日用量图表及会话持续历史。
+
+以广电为例，**首次使用**会弹出一个 WebView 窗口打开 `www.10099.com.cn/login.html`：
 
 - 账号密码、图片验证码、滑块**全部由你手动完成**，程序不代填、不读取、也不保存密码；它只定时读页面 `sessionStorage` 判断登录是否成功。
-- 检测到登录后窗口**自动关闭**；也可以手动点「我已登录」立即复查。
-- 登录态快照（sessionStorage 的键值对）保存在 `~/adb-device-vitals/broadnet-session.json`，浏览器 profile 在同目录 `broadnet-webview\`；下次启动自动注回，服务端 session 仍有效就能免登录。程序会校验注回后页面是否真的离开登录页，若会话已过期则**删除失效快照并弹窗让你重新登录**，不会"看起来登录了、其实没登"。
+- 检测到登录后窗口**自动隐藏**（也可手动点「我已登录」立即复查）。若后台静默初始化的窗口转为人工登录，会自动恢复任务栏图标与正常居中位置。
+- 登录态快照（`broadnet-session.json` / `telecom-session.json` / `telecom-cookies.json`）在 `~/adb-device-vitals/` 下统一使用 **Windows DPAPI（当前登录用户作用域）** 加密存储（以 `DPAPI1:` 为前缀），读取旧版明文快照后会自动原地升级为密文；广电转储会跳过静态行政区划大字典 `broadnetRegionalList`，快照体积从 MB 级降至 KB 级。浏览器 profile 位于同目录 `*-webview\`。
 - 登录成功后程序会自己导航到**个人中心页**（`personal-center-number-order.html`），用两条通道取套餐余量并给出托盘气泡摘要（只列剩余>0 的包 + 话费，过滤结转的过期包）：**① 接口优先**——拦截站点自己发出的 `qryUserRes` / `qryBillInfo` 响应，从 JSON 直接解析（字节精确换算成 G、话费直接是元）；**② DOM 兜底**——接口没抓到或解析失败时，回退到页面 CSS class 提取。两条通道拿到的数据格式一致，用户无感。
 
 为什么不直接抓包重放接口：抓包调研确认 10099 的登录态**不在 cookie**，而在标签页级的 `sessionStorage`；业务 POST 每次都带页面脚本现算的动态 `Access` 头和加密请求体，导出 cookie 裸调会返回 `status=000001`。所以必须保留一个真实浏览器标签页，用 WebView2 承载是成本最低的离线方案。这也意味着：**登录成功后窗口是隐藏而不是销毁**——关掉标签页 sessionStorage 就没了，登录态会丢。
@@ -167,23 +185,15 @@ USB 网络共享切换后网卡会重新枚举，Windows 还要做一轮连通�
 
 打开「套餐余量」，选择运营商，在「用量统计」右侧点击「查看应用流量」。程序会打开 Windows「数据使用量」，定位到该运营商手机当前的 USB 共享网卡。同一运营商有多台手机正在共享时，可以选择设备。应用排行采用 Windows 的统计，走代理的流量可能归在代理进程名下。
 
-## 多台设备时指定手机
+## 多设备管理与自动故障转移
 
-同时通过 ADB 连接多台手机时（例如一台用来供网、另一台只是插着调试），程序**不会默认拿列表里的第一台**。设置里新增「目标设备」下拉框：
+在「设置 → ADB 与设备」中可以通过「＋ 添加设备」维护**受管设备列表**（未配置列表时，仅连接一台手机仍保持即插即用；多台未指定设备时会提示先选择，不会盲选第一台）：
 
-- 显示当前已授权设备列表，格式为 `型号（序列号）`，右侧「刷新列表」可重新读取 `adb devices`；
-- 选中的序列号保存在 `settings.json` 的 `TargetDeviceSerial` 字段；
-- **状态采集和 USB 网络共享的自动操作都以这台设备为准**，包括开机自动开启与掉线恢复。自动共享会一直等目标设备出现，不会把命令发给旁边的另一台手机；
-- 选「自动选择（只连接一台时生效）」等于清空这个记录，回到只接一台手机时即插即用的行为。
-
-如果记录下来的设备当前不在线，程序按「设备未连接」处理并明确提示：
-
-1. 主窗口顶部显示「预设设备未连接 · 点此重新选择」，点击即可打开设置；
-2. 托盘气泡给出完整原因；
-3. 设置页的下拉框会多出一项 `⚠ 预设设备 xxx 未连接，请重新选择` 并默认选中它，下方是橙红色提示文字；
-4. 此时点「保存」会被拦下，必须先从当前设备列表里重新选一台（或改回「自动选择」）。
-
-这个限制是刻意的：换手机或换 USB 口之后，静默改用列表里第一台设备，可能会把另一台手机的 USB 模式切到 RNDIS。共享的自动开启与恢复会一直等待，直到重新选定设备。多台已授权设备但从未指定目标时，同样会提示先做选择。
+- **数字优先级与自动切回**：为每台手机设置优先级数字（越小越优先）。高优先级设备掉线后自动降级到次高优先级在线手机；原设备重新上线后自动切回。
+- **卡槽与运营商**：双卡手机可指定数据卡槽（0 / 1，或自动探测活跃数据卡）和流量运营商（中国广电 / 中国电信，或按 SIM PLMN 自动识别）。新增弹窗切换候选设备时会自动重新探测该机的 SIM 信息。
+- **剩余流量阈值保护**：每台设备可独立配置阈值（最低 1 G，默认 5 G）。当对应运营商余量低于阈值时，程序自动暂停该设备的 USB 自动共享并按优先级切换到有余量的备用机。
+- **USB 公网探测与故障转移**：开启自动恢复后，程序会绑定具体手机的 USB 共享网卡实测公网连通性（并结合 `SendARP` 检查网关）；连续异常时先重启故障机共享或验证备用机可联网后再切换。
+- **按流量计费与自动息屏**：支持为每台设备单独控制是否在 USB 共享时将对应 Windows 网卡设为按流量计费，以及在 ADB 连接期间手机亮屏闲置满 5 分钟后自动息屏。
 
 ## 构建
 
@@ -193,7 +203,7 @@ USB 网络共享切换后网卡会重新枚举，Windows 还要做一轮连通�
 .\build.ps1
 ```
 
-`build.ps1` 用 `dotnet publish -p:PublishSingleFile=true -p:SelfContained=false` 生成**框架依赖的单文件 exe**：一个 `AdbDeviceVitals.exe` 里打包了托管 DLL 和 WPF-UI，运行时依赖系统里的 Desktop Runtime 10。输出位置 `src\AdbDeviceVitals\bin\Release\AdbDeviceVitals.exe`。
+`build.ps1` 用 `dotnet publish -r win-x64 -p:PublishSingleFile=true -p:SelfContained=false` 生成**框架依赖的单文件 exe**：一个 `AdbDeviceVitals.exe` 里打包了托管 DLL 和 WPF-UI，运行时依赖系统里的 Desktop Runtime 10。输出位置 `src\AdbDeviceVitals\bin\Release\AdbDeviceVitals.exe`。
 
 本地重新构建时，脚本先完成发布，再检查当前 Windows 会话。若程序正在运行（包括缩到托盘），脚本会退出旧实例、替换 Release 中的 exe 并启动新版。程序原先未运行时只更新文件。编译或发布失败时，已有实例继续运行。
 
@@ -207,7 +217,8 @@ USB 网络共享切换后网卡会重新枚举，Windows 还要做一轮连通�
 
 - 逻辑测试：`tests\AdbDeviceVitals.Tests.csproj`，链接解析器 / 状态机等纯逻辑源码，输出 `All parser tests passed.`
 - 渲染测试：`tests\AdbDeviceVitals.RenderTest.csproj`，在真实 `Application.Run()` 消息循环里显示三个窗口，用 Win32 `GetWindowRect` + `Graphics.CopyFromScreen` 截图（WPF 的 `RenderTargetBitmap` 截不到 DWM 画的 Mica 背景）。产物：`artifacts\wpf-main.png`、`artifacts\wpf-settings.png`、`artifacts\wpf-sms.png`。**屏幕锁定时** `CopyFromScreen` 只能抓到壁纸，`test.ps1` 会自动设 `ADV_RENDER_OFFSCREEN=1`，改用 `RenderTargetBitmap` + 白底渲染控件布局（没有 Mica，但文字和控件完整）；也可以手动设这个环境变量。
-- CI 发布：`.github\workflows\release.yml` 在推 `v*` 标签时先用 `actions/setup-dotnet@v4` 装 .NET 10 SDK，再执行同一个 `.\build.ps1`。
+- CI 验证：`.github\workflows\ci.yml` 在 `push` / `pull_request` 时自动编译主程序与渲染测试工程，并运行 `ParserTests`。
+- CI 发布：`.github\workflows\release.yml` 在推 `v*` 标签时先用 `actions/setup-dotnet@v4` 装 .NET 10 SDK，执行 `.\build.ps1` 并运行 `ParserTests` 测试门禁后再打包发布。
 
 ## 数据兼容性
 

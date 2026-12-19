@@ -52,14 +52,42 @@ namespace AdbDeviceVitals.Parsing
             if (match.Success && int.TryParse(match.Groups[1].Value, out value)) snapshot.ThermalStatus = value;
         }
 
-        public static void ParseRadioProperties(string networkType, string operatorName, DeviceSnapshot snapshot)
+        internal const string PropertySeparator = "__ADV_PROP_SEP__";
+
+        internal static void SplitCombinedProperties(string output, out string first, out string second)
         {
-            snapshot.NetworkType = CleanProperty(networkType);
-            snapshot.OperatorName = CleanProperty(operatorName);
-            int comma = snapshot.NetworkType.IndexOf(',');
-            if (comma >= 0) snapshot.NetworkType = snapshot.NetworkType.Substring(0, comma);
-            comma = snapshot.OperatorName.IndexOf(',');
-            if (comma >= 0) snapshot.OperatorName = snapshot.OperatorName.Substring(0, comma);
+            string text = output ?? string.Empty;
+            int idx = text.IndexOf(PropertySeparator, StringComparison.Ordinal);
+            if (idx < 0)
+            {
+                first = text;
+                second = string.Empty;
+                return;
+            }
+            first = text.Substring(0, idx).Trim();
+            second = text.Substring(idx + PropertySeparator.Length).Trim();
+        }
+
+        public static void ParseRadioProperties(string networkType, string operatorName, DeviceSnapshot snapshot, int? phoneId = null)
+        {
+            snapshot.NetworkType = PickSlotProperty(networkType, phoneId);
+            snapshot.OperatorName = PickSlotProperty(operatorName, phoneId);
+        }
+
+        private static string PickSlotProperty(string raw, int? phoneId)
+        {
+            string cleaned = CleanProperty(raw);
+            if (cleaned.Length == 0) return string.Empty;
+            string[] parts = cleaned.Split(',');
+            if (parts.Length == 1) return parts[0].Trim();
+            if (phoneId.HasValue && phoneId.Value >= 0 && phoneId.Value < parts.Length)
+                return parts[phoneId.Value].Trim();
+            foreach (string part in parts)
+            {
+                string trimmed = part.Trim();
+                if (trimmed.Length > 0) return trimmed;
+            }
+            return string.Empty;
         }
 
         /// <summary>当前跑数据的 subId。双卡机上不能拿默认卡或第一段信号冒充数据卡。</summary>
@@ -104,6 +132,14 @@ namespace AdbDeviceVitals.Parsing
         /// </summary>
         public static void ParseTelephony(string output, DeviceSnapshot snapshot, int? phoneId)
         {
+            // DeviceMonitor 传入的可能是上一轮快照的副本；必须先清空旧信号读数，
+            // 否则 4G 手机在第二轮会因 RsrpDbm 已有旧值而跳过 mLte 解析，5G 掉线也会残留假信号。
+            snapshot.RsrpDbm = null;
+            snapshot.RsrqDb = null;
+            snapshot.SinrDb = null;
+            snapshot.SignalLevel = null;
+            snapshot.SignalPhoneId = null;
+
             string text = output ?? string.Empty;
             if (phoneId.HasValue)
             {
@@ -115,11 +151,6 @@ namespace AdbDeviceVitals.Parsing
                 if (!block.Success)
                 {
                     // 明确指定了数据卡却找不到它的块：宁可显示未知，也不能拿另一张卡的信号冒充。
-                    snapshot.RsrpDbm = null;
-                    snapshot.RsrqDb = null;
-                    snapshot.SinrDb = null;
-                    snapshot.SignalLevel = null;
-                    snapshot.SignalPhoneId = null;
                     return;
                 }
                 text = block.Groups["body"].Value;
@@ -164,7 +195,8 @@ namespace AdbDeviceVitals.Parsing
             // 双卡时 getprop gsm.network.type 是逗号拼接的（如 "LTE,NR_SA"），首段不代表数据卡，
             // 因此解析到具体 Phone 块后直接用该块的网络类型覆盖。
             if (nrType != null && phoneId.HasValue) snapshot.NetworkType = nrType;
-            else if (nrType != null && string.IsNullOrEmpty(snapshot.NetworkType)) snapshot.NetworkType = nrType;
+            else if (nrType != null && (string.IsNullOrEmpty(snapshot.NetworkType) || snapshot.NetworkType == "Unknown"))
+                snapshot.NetworkType = nrType;
 
             Match display = Regex.Match(text, @"mTelephonyDisplayInfo=TelephonyDisplayInfo\s*\{network=([^,}]+)", RegexOptions.IgnoreCase);
             if (display.Success && (string.IsNullOrEmpty(snapshot.NetworkType) || snapshot.NetworkType == "Unknown"))

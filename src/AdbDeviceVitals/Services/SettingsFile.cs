@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using AdbDeviceVitals.Models;
 
@@ -10,9 +13,11 @@ namespace AdbDeviceVitals.Services
     /// <summary>程序的用户配置，字段名与旧注册表值名保持一致，迁移时不需要做映射。</summary>
     public sealed class SettingsData
     {
+        public const int CurrentSchema = 2;
+
         public SettingsData()
         {
-            Schema = 1;
+            Schema = CurrentSchema;
             AdbDirectory = string.Empty;
             TargetDeviceSerial = string.Empty;
             DevicePriority = string.Empty;
@@ -31,7 +36,7 @@ namespace AdbDeviceVitals.Services
         /// <summary>设备优先级，serial 列表按分号分隔，靠前的优先。高优先级设备上线时自动切过去。</summary>
         public string DevicePriority;
         public string CarrierByDevice;
-        /// <summary>受管设备：serial|slot|priority|carrier;... 每条一台，含卡槽与数字优先级。</summary>
+        /// <summary>受管设备（兼容旧版管道串）：serial|slot|priority|carrier;... 每条一台，含卡槽与数字优先级。</summary>
         public string ManagedDevices;
         public bool RunAtStartup;
         public bool AutoEnableUsbTethering;
@@ -65,12 +70,24 @@ namespace AdbDeviceVitals.Services
     }
 
     /// <summary>
-    /// settings.json 的编解码。只处理本程序的固定字段，用正则逐项提取，不引入 JSON 库：
-    /// 项目靠 Windows 自带的 csc 编译，不能为了一个配置文件增加程序集引用。
-    /// 解析是宽容的——未知字段忽略，写坏的字段跳过，坏一项不至于丢掉整份配置。
+    /// settings.json 的编解码（Schema 2）。
+    /// 优先使用 System.Text.Json 读写标准 JSON（含结构化的 Devices 数组，同时同步输出旧字段以兼容回滚）；
+    /// 用户手改破坏了 JSON 语法时，自动回退到容错正则提取，坏一项不至于丢掉整份配置。
     /// </summary>
     public static class SettingsFile
     {
+        private static readonly JsonWriterOptions WriterOptions = new JsonWriterOptions
+        {
+            Indented = true,
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        };
+
+        private static readonly JsonDocumentOptions DocumentOptions = new JsonDocumentOptions
+        {
+            AllowTrailingCommas = true,
+            CommentHandling = JsonCommentHandling.Skip
+        };
+
         private static readonly Regex StringPair = new Regex(
             @"""(?<key>[A-Za-z0-9_]+)""\s*:\s*""(?<value>(?:\\.|[^""\\])*)""",
             RegexOptions.Compiled);
@@ -107,22 +124,30 @@ namespace AdbDeviceVitals.Services
 
         public static SettingsData Parse(string text)
         {
-            SettingsData data = new SettingsData();
+            SettingsData data = new SettingsData { Schema = 1 };
             if (string.IsNullOrEmpty(text)) return data;
 
-            Match schema = SchemaPair.Match(text);
-            int schemaValue;
-            if (schema.Success && int.TryParse(schema.Groups["value"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out schemaValue))
-                data.Schema = schemaValue > 0 ? schemaValue : 1;
+            bool parsedJson = false;
+            try
+            {
+                using (JsonDocument doc = JsonDocument.Parse(text, DocumentOptions))
+                {
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        ParseJsonObject(doc.RootElement, data);
+                        parsedJson = true;
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // 文件被手改写坏半截时，回退到容错正则提取，保住其余合法字段。
+            }
 
-            foreach (Match match in BoolPair.Matches(text))
-                ApplyBoolean(data, match.Groups["key"].Value,
-                    string.Equals(match.Groups["value"].Value, "true", StringComparison.OrdinalIgnoreCase));
+            if (!parsedJson)
+                ParseTolerant(text, data);
 
-            foreach (Match match in StringPair.Matches(text))
-                ApplyString(data, match.Groups["key"].Value, Unescape(match.Groups["value"].Value));
-
-            // 旧配置没有 ManagedDevices：用优先级/预设设备/运营商映射还原一次，避免用户重配。
+            // 旧配置没有 ManagedDevices 也没有 Devices：用优先级/预设设备/运营商映射还原一次，避免用户重配。
             if (string.IsNullOrWhiteSpace(data.ManagedDevices))
             {
                 IList<ManagedDevice> migrated = ManagedDeviceStore.Migrate(
@@ -133,7 +158,127 @@ namespace AdbDeviceVitals.Services
             return data;
         }
 
-        /// <summary>ManagedDevices 是唯一真值：由它刷新三个旧字段，保证自动切换/运营商读取跟设置页一致。</summary>
+        private static void ParseJsonObject(JsonElement root, SettingsData data)
+        {
+            IList<ManagedDevice> structuredDevices = null;
+            bool hasStructuredDevices = false;
+
+            foreach (JsonProperty prop in root.EnumerateObject())
+            {
+                string key = prop.Name;
+                JsonElement val = prop.Value;
+
+                if (string.Equals(key, "schema", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (val.ValueKind == JsonValueKind.Number && val.TryGetInt32(out int schemaValue) && schemaValue > 0)
+                        data.Schema = schemaValue;
+                }
+                else if (val.ValueKind == JsonValueKind.True || val.ValueKind == JsonValueKind.False)
+                {
+                    ApplyBoolean(data, key, val.GetBoolean());
+                }
+                else if (val.ValueKind == JsonValueKind.String)
+                {
+                    ApplyString(data, key, val.GetString());
+                }
+                else if (string.Equals(key, "Devices", StringComparison.OrdinalIgnoreCase) && val.ValueKind == JsonValueKind.Array)
+                {
+                    hasStructuredDevices = true;
+                    structuredDevices = ParseDevicesArray(val);
+                }
+            }
+
+            // 结构化 Devices 数组优先于旧 ManagedDevices 管道串（方便用户在 settings.json 直接编辑）。
+            if (hasStructuredDevices && structuredDevices != null &&
+                (structuredDevices.Count > 0 || string.IsNullOrWhiteSpace(data.ManagedDevices)))
+            {
+                data.ManagedDevices = ManagedDeviceStore.Serialize(structuredDevices);
+                Normalize(data);
+            }
+        }
+
+        private static IList<ManagedDevice> ParseDevicesArray(JsonElement array)
+        {
+            List<ManagedDevice> list = new List<ManagedDevice>();
+            int fallbackPriority = 1;
+
+            foreach (JsonElement item in array.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                string serial = string.Empty;
+                int slot = ManagedDevice.AutoSlot;
+                int priority = fallbackPriority;
+                TrafficCarrier carrier = TrafficCarrier.None;
+                bool meteredOnUsb = true;
+                bool autoScreenOff = false;
+                double threshold = ManagedDevice.DefaultRemainingThresholdG;
+
+                foreach (JsonProperty prop in item.EnumerateObject())
+                {
+                    string name = prop.Name;
+                    JsonElement v = prop.Value;
+                    if (string.Equals(name, "Serial", StringComparison.OrdinalIgnoreCase) && v.ValueKind == JsonValueKind.String)
+                        serial = (v.GetString() ?? string.Empty).Trim();
+                    else if (string.Equals(name, "Slot", StringComparison.OrdinalIgnoreCase) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int s))
+                        slot = s;
+                    else if (string.Equals(name, "Priority", StringComparison.OrdinalIgnoreCase) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int p))
+                        priority = p;
+                    else if (string.Equals(name, "Carrier", StringComparison.OrdinalIgnoreCase))
+                        carrier = ParseCarrier(v);
+                    else if (string.Equals(name, "MeteredOnUsb", StringComparison.OrdinalIgnoreCase) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False))
+                        meteredOnUsb = v.GetBoolean();
+                    else if (string.Equals(name, "AutoScreenOff", StringComparison.OrdinalIgnoreCase) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False))
+                        autoScreenOff = v.GetBoolean();
+                    else if (string.Equals(name, "RemainingThresholdG", StringComparison.OrdinalIgnoreCase) && v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out double t))
+                        threshold = t;
+                }
+
+                if (!DeviceSelection.IsValidSerial(serial)) continue;
+                bool duplicate = false;
+                foreach (ManagedDevice existing in list)
+                    if (string.Equals(existing.Serial, serial, StringComparison.OrdinalIgnoreCase)) { duplicate = true; break; }
+                if (duplicate) continue;
+
+                list.Add(new ManagedDevice(serial, slot, priority, carrier, meteredOnUsb, autoScreenOff, threshold));
+                fallbackPriority = Math.Max(fallbackPriority + 1, priority + 1);
+            }
+            return list;
+        }
+
+        private static TrafficCarrier ParseCarrier(JsonElement value)
+        {
+            if (value.ValueKind == JsonValueKind.String)
+            {
+                string text = (value.GetString() ?? string.Empty).Trim();
+                if (Enum.TryParse(text, true, out TrafficCarrier parsed) && Enum.IsDefined(typeof(TrafficCarrier), parsed))
+                    return parsed;
+                if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num)
+                    && Enum.IsDefined(typeof(TrafficCarrier), num))
+                    return (TrafficCarrier)num;
+            }
+            else if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int code)
+                && Enum.IsDefined(typeof(TrafficCarrier), code))
+            {
+                return (TrafficCarrier)code;
+            }
+            return TrafficCarrier.None;
+        }
+
+        private static void ParseTolerant(string text, SettingsData data)
+        {
+            Match schema = SchemaPair.Match(text);
+            if (schema.Success && int.TryParse(schema.Groups["value"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int schemaValue))
+                data.Schema = schemaValue > 0 ? schemaValue : 1;
+
+            foreach (Match match in BoolPair.Matches(text))
+                ApplyBoolean(data, match.Groups["key"].Value,
+                    string.Equals(match.Groups["value"].Value, "true", StringComparison.OrdinalIgnoreCase));
+
+            foreach (Match match in StringPair.Matches(text))
+                ApplyString(data, match.Groups["key"].Value, Unescape(match.Groups["value"].Value));
+        }
+
+        /// <summary>ManagedDevices 是兼容真值：由它刷新三个旧字段，保证自动切换/运营商读取跟设置页一致。</summary>
         public static void Normalize(SettingsData data)
         {
             if (data == null || string.IsNullOrWhiteSpace(data.ManagedDevices)) return;
@@ -151,26 +296,51 @@ namespace AdbDeviceVitals.Services
         {
             SettingsData data = value ?? new SettingsData();
             Normalize(data);
-            StringBuilder text = new StringBuilder();
-            text.AppendLine("{");
-            text.AppendLine("  \"schema\": " + (data.Schema > 0 ? data.Schema : 1).ToString(CultureInfo.InvariantCulture) + ",");
-            text.AppendLine("  \"AdbDirectory\": \"" + Escape(data.AdbDirectory) + "\",");
-            text.AppendLine("  \"TargetDeviceSerial\": \"" + Escape(data.TargetDeviceSerial) + "\",");
-            text.AppendLine("  \"DevicePriority\": \"" + Escape(data.DevicePriority) + "\",");
-            text.AppendLine("  \"CarrierByDevice\": \"" + Escape(data.CarrierByDevice) + "\",");
-            text.AppendLine("  \"ManagedDevices\": \"" + Escape(data.ManagedDevices) + "\",");
-            text.AppendLine("  \"RunAtStartup\": " + BooleanText(data.RunAtStartup) + ",");
-            text.AppendLine("  \"AutoEnableUsbTethering\": " + BooleanText(data.AutoEnableUsbTethering) + ",");
-            text.AppendLine("  \"AutoStartPcHotspot\": " + BooleanText(data.AutoStartPcHotspot) + ",");
-            text.AppendLine("  \"AutoRecoverUsbTethering\": " + BooleanText(data.AutoRecoverUsbTethering) + ",");
-            text.AppendLine("  \"SmsSyncEnabled\": " + BooleanText(data.SmsSyncEnabled) + ",");
-            text.AppendLine("  \"SmsToastEnabled\": " + BooleanText(data.SmsToastEnabled) + ",");
-            text.AppendLine("  \"SmsSenderFilter\": \"" + Escape(data.SmsSenderFilter) + "\",");
-            text.AppendLine("  \"LastUpdateCheckUtc\": " + (data.LastUpdateCheckUtc.HasValue
-                ? "\"" + data.LastUpdateCheckUtc.Value.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture) + "\""
-                : "null"));
-            text.AppendLine("}");
-            return text.ToString();
+            IList<ManagedDevice> devices = ManagedDeviceStore.Parse(data.ManagedDevices);
+
+            using (MemoryStream stream = new MemoryStream())
+            using (Utf8JsonWriter writer = new Utf8JsonWriter(stream, WriterOptions))
+            {
+                writer.WriteStartObject();
+                writer.WriteNumber("schema", data.Schema > 0 ? data.Schema : SettingsData.CurrentSchema);
+                writer.WriteString("AdbDirectory", data.AdbDirectory ?? string.Empty);
+                writer.WriteString("TargetDeviceSerial", data.TargetDeviceSerial ?? string.Empty);
+                writer.WriteString("DevicePriority", data.DevicePriority ?? string.Empty);
+                writer.WriteString("CarrierByDevice", data.CarrierByDevice ?? string.Empty);
+                writer.WriteString("ManagedDevices", data.ManagedDevices ?? string.Empty);
+
+                writer.WritePropertyName("Devices");
+                writer.WriteStartArray();
+                foreach (ManagedDevice device in devices)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("Serial", device.Serial);
+                    writer.WriteNumber("Slot", device.Slot);
+                    writer.WriteNumber("Priority", device.Priority);
+                    writer.WriteString("Carrier", device.Carrier.ToString());
+                    writer.WriteBoolean("MeteredOnUsb", device.MeteredOnUsb);
+                    writer.WriteBoolean("AutoScreenOff", device.AutoScreenOff);
+                    writer.WriteNumber("RemainingThresholdG", device.RemainingThresholdG);
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+
+                writer.WriteBoolean("RunAtStartup", data.RunAtStartup);
+                writer.WriteBoolean("AutoEnableUsbTethering", data.AutoEnableUsbTethering);
+                writer.WriteBoolean("AutoStartPcHotspot", data.AutoStartPcHotspot);
+                writer.WriteBoolean("AutoRecoverUsbTethering", data.AutoRecoverUsbTethering);
+                writer.WriteBoolean("SmsSyncEnabled", data.SmsSyncEnabled);
+                writer.WriteBoolean("SmsToastEnabled", data.SmsToastEnabled);
+                writer.WriteString("SmsSenderFilter", data.SmsSenderFilter ?? string.Empty);
+                if (data.LastUpdateCheckUtc.HasValue)
+                    writer.WriteString("LastUpdateCheckUtc", data.LastUpdateCheckUtc.Value.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture));
+                else
+                    writer.WriteNull("LastUpdateCheckUtc");
+                writer.WriteEndObject();
+                writer.Flush();
+
+                return Encoding.UTF8.GetString(stream.ToArray()) + Environment.NewLine;
+            }
         }
 
         private static void ApplyBoolean(SettingsData data, string key, bool value)
@@ -186,40 +356,22 @@ namespace AdbDeviceVitals.Services
         private static void ApplyString(SettingsData data, string key, string value)
         {
             if (string.Equals(key, "AdbDirectory", StringComparison.OrdinalIgnoreCase))
-            {
                 data.AdbDirectory = (value ?? string.Empty).Trim();
-            }
             else if (string.Equals(key, "TargetDeviceSerial", StringComparison.OrdinalIgnoreCase))
-            {
                 data.TargetDeviceSerial = (value ?? string.Empty).Trim();
-            }
             else if (string.Equals(key, "DevicePriority", StringComparison.OrdinalIgnoreCase))
-            {
                 data.DevicePriority = (value ?? string.Empty).Trim();
-            }
             else if (string.Equals(key, "CarrierByDevice", StringComparison.OrdinalIgnoreCase))
-            {
                 data.CarrierByDevice = (value ?? string.Empty).Trim();
-            }
             else if (string.Equals(key, "ManagedDevices", StringComparison.OrdinalIgnoreCase))
-            {
                 data.ManagedDevices = (value ?? string.Empty).Trim();
-            }
             else if (string.Equals(key, "SmsSenderFilter", StringComparison.OrdinalIgnoreCase))
-            {
                 data.SmsSenderFilter = (value ?? string.Empty).Trim();
-            }
             else if (string.Equals(key, "LastUpdateCheckUtc", StringComparison.OrdinalIgnoreCase))
             {
-                DateTime parsed;
-                if (DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out parsed))
+                if (DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime parsed))
                     data.LastUpdateCheckUtc = parsed.ToUniversalTime();
             }
-        }
-
-        private static string BooleanText(bool value)
-        {
-            return value ? "true" : "false";
         }
 
         private static string Escape(string value)
@@ -273,9 +425,8 @@ namespace AdbDeviceVitals.Services
                     case 'r': text.Append('\r'); break;
                     case 't': text.Append('\t'); break;
                     case 'u':
-                        int code;
                         if (i + 4 < value.Length
-                            && int.TryParse(value.Substring(i + 1, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out code))
+                            && int.TryParse(value.Substring(i + 1, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int code))
                         {
                             text.Append((char)code);
                             i += 4;

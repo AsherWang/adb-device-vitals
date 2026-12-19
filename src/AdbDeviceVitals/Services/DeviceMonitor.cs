@@ -158,44 +158,41 @@ namespace AdbDeviceVitals.Services
 
         private async Task CollectSignalAsync(string serial, DeviceSnapshot seed, PollParts parts)
         {
-            CommandResult network = await _adb.RunShellAsync(serial, "getprop gsm.network.type", 3000).ConfigureAwait(false);
-            CommandResult operatorName = await _adb.RunShellAsync(serial, "getprop gsm.operator.alpha", 3000).ConfigureAwait(false);
+            Task<CommandResult> propsTask = _adb.RunShellAsync(
+                serial,
+                "getprop gsm.network.type; echo " + AdbParsers.PropertySeparator + "; getprop gsm.operator.alpha",
+                4000);
+            Task<CommandResult> telephonyTask = _adb.RunShellAsync(serial, "dumpsys telephony.registry", 8000);
+            await Task.WhenAll(propsTask, telephonyTask).ConfigureAwait(false);
+
+            CommandResult props = propsTask.Result;
+            CommandResult telephony = telephonyTask.Result;
+            if (!props.Success && !telephony.Success) return;
+
             DeviceSnapshot target = seed.Copy();
-            AdbParsers.ParseRadioProperties(network.Output, operatorName.Output, target);
-            CommandResult telephony = await _adb.RunShellAsync(serial, "dumpsys telephony.registry", 8000).ConfigureAwait(false);
+            Models.ManagedDevice managed = Models.ManagedDeviceStore.Find(
+                AppSettings.ManagedDeviceList, serial);
+            int? targetPhoneId = managed != null && !managed.IsAutoSlot ? (int?)managed.Slot : target.SignalPhoneId;
+
             if (telephony.Success)
             {
                 int? subId = AdbParsers.ParseActiveDataSubId(telephony.Output);
                 int? phoneId = AdbParsers.ParseActiveDataPhoneId(telephony.Output, subId);
                 target.ActiveDataSubId = subId;
-
-                // 设置页配置了卡槽时按该卡读取（slot 即 phoneId）；否则用自动探测的数据卡。
-                Models.ManagedDevice managed = Models.ManagedDeviceStore.Find(
-                    AppSettings.ManagedDeviceList, serial);
-                if (managed != null && !managed.IsAutoSlot)
-                {
-                    target.SignalPhoneId = managed.Slot;
-                    AdbParsers.ParseTelephony(telephony.Output, target, managed.Slot);
-                }
-                else
-                {
-                    target.SignalPhoneId = phoneId;
-                    // 有数据卡映射就只读它的信号块；映射不到时走旧的首块行为。
-                    AdbParsers.ParseTelephony(telephony.Output, target, phoneId);
-                }
+                targetPhoneId = managed != null && !managed.IsAutoSlot ? (int?)managed.Slot : phoneId;
             }
-            // 诊断：区分「采集失败沿用旧值」和「读到新值」；正常运行时可关掉。
-            new TetherLog().Write("signal poll serial=" + serial
-                + " ok=" + (telephony.Success ? "1" : "0")
-                + " exit=" + telephony.ExitCode
-                + " out=" + telephony.Output.Length
-                + " err=" + telephony.Error.Length
-                + " sub=" + target.ActiveDataSubId
-                + " phone=" + target.SignalPhoneId
-                + " rsrp=" + target.RsrpDbm
-                + " rsrq=" + target.RsrqDb
-                + " sinr=" + target.SinrDb
-                + " net=" + target.NetworkType);
+
+            if (props.Success)
+            {
+                AdbParsers.SplitCombinedProperties(props.Output, out string networkOut, out string operatorOut);
+                AdbParsers.ParseRadioProperties(networkOut, operatorOut, target, targetPhoneId);
+            }
+
+            if (telephony.Success)
+            {
+                // 有数据卡映射就只读它的信号块；映射不到时走旧的首块行为。
+                AdbParsers.ParseTelephony(telephony.Output, target, targetPhoneId);
+            }
             parts.Signal = target;
         }
 

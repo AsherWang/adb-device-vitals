@@ -37,6 +37,11 @@ namespace AdbDeviceVitals.Services
             }
         }
 
+        public static string FormatG(double kb)
+        {
+            return (kb / 1048576.0).ToString("0.##", CultureInfo.InvariantCulture) + " G";
+        }
+
         public string Balance = string.Empty;       // 话费余额，元
         public string MonthlySpend = string.Empty;  // 当月消费，元
         public string MonthlyUsed = string.Empty;   // 本月已用流量，形如 "120.19 G"（各包之和）

@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build app
+        shell: pwsh
+        run: dotnet build src/AdbDeviceVitals/AdbDeviceVitals.csproj -c Release -tl:off
+
+      - name: Build render smoke test project
+        shell: pwsh
+        run: dotnet build tests/AdbDeviceVitals.RenderTest.csproj -c Release -tl:off
+
+      - name: Run unit tests
+        shell: pwsh
+        run: |
+          dotnet build tests/AdbDeviceVitals.Tests.csproj -c Release -tl:off
+          dotnet tests/bin/Release/net10.0-windows10.0.19041.0/ParserTests.dll

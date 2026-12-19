@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
 
 namespace AdbDeviceVitals.Services
 {
@@ -109,8 +111,13 @@ namespace AdbDeviceVitals.Services
         private CommandResult Execute(string arguments, int timeoutMs)
         {
             if (!IsAvailable) return new CommandResult(-1, string.Empty, "adb.exe was not found.");
+            return RunProcess(AdbPath, arguments, timeoutMs);
+        }
+
+        internal static CommandResult RunProcess(string fileName, string arguments, int timeoutMs)
+        {
             ProcessStartInfo start = new ProcessStartInfo();
-            start.FileName = AdbPath;
+            start.FileName = fileName;
             start.Arguments = arguments;
             start.UseShellExecute = false;
             start.CreateNoWindow = true;
@@ -121,17 +128,71 @@ namespace AdbDeviceVitals.Services
 
             using (Process process = Process.Start(start))
             {
-                Task<string> outputTask = process.StandardOutput.ReadToEndAsync();
-                Task<string> errorTask = process.StandardError.ReadToEndAsync();
+                if (process == null) return new CommandResult(-1, string.Empty, "Failed to start process.");
+                StringBuilder stdout = new StringBuilder();
+                StringBuilder stderr = new StringBuilder();
+                Task outputTask = DrainStreamAsync(process.StandardOutput, stdout);
+                Task errorTask = DrainStreamAsync(process.StandardError, stderr);
                 if (!process.WaitForExit(timeoutMs))
                 {
                     try { process.Kill(); } catch { }
-                    return new CommandResult(-2, outputTask.Result, "ADB command timed out.");
+                    AbortPendingReads(process, outputTask, errorTask, 300);
+                    return new CommandResult(-2, Snapshot(stdout), "ADB command timed out.");
                 }
-                Task.WaitAll(outputTask, errorTask);
-                return new CommandResult(process.ExitCode, outputTask.Result, errorTask.Result);
+
+                // Windows 下 adb 自动拉起后台 fork-server 时，常驻 daemon 可能继承 stdout/stderr 管道写端句柄，
+                // 无上限等待 ReadToEndAsync 会永久阻塞线程。主进程退出后留短暂排空窗口，仍未结束即取消底层读取。
+                if (!Task.WaitAll(new Task[] { outputTask, errorTask }, 500))
+                    AbortPendingReads(process, outputTask, errorTask, 200);
+                return new CommandResult(process.ExitCode, Snapshot(stdout), Snapshot(stderr));
             }
         }
+
+        private static async Task DrainStreamAsync(StreamReader reader, StringBuilder sink)
+        {
+            char[] buffer = new char[4096];
+            try
+            {
+                int read;
+                while ((read = await reader.ReadAsync(buffer, 0, buffer.Length).ConfigureAwait(false)) > 0)
+                {
+                    lock (sink) sink.Append(buffer, 0, read);
+                }
+            }
+            catch (ObjectDisposedException) { }
+            catch (IOException) { }
+            catch (OperationCanceledException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        private static void AbortPendingReads(Process process, Task outputTask, Task errorTask, int waitMs)
+        {
+            TryCancelPipeRead(process.StandardOutput);
+            TryCancelPipeRead(process.StandardError);
+            try { Task.WaitAll(new Task[] { outputTask, errorTask }, waitMs); } catch { }
+            if (outputTask.IsCompleted) { try { process.StandardOutput.Close(); } catch { } }
+            if (errorTask.IsCompleted) { try { process.StandardError.Close(); } catch { } }
+        }
+
+        private static void TryCancelPipeRead(StreamReader reader)
+        {
+            try
+            {
+                FileStream stream = reader?.BaseStream as FileStream;
+                SafeFileHandle handle = stream?.SafeFileHandle;
+                if (handle != null && !handle.IsClosed && !handle.IsInvalid)
+                    CancelIoEx(handle, IntPtr.Zero);
+            }
+            catch { }
+        }
+
+        private static string Snapshot(StringBuilder builder)
+        {
+            lock (builder) return builder.ToString();
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CancelIoEx(SafeFileHandle hFile, IntPtr lpOverlapped);
 
         private static bool IsStartServer(string arguments)
         {

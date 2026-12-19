@@ -17,7 +17,7 @@ namespace AdbDeviceVitals.Services
         private readonly Dictionary<Guid, DateTime> _retryAfter = new();
 
         public UsbMeteredConnections() => _ = Task.Run(MonitorAsync);
-        public string Status(string serial) => _status.GetValueOrDefault(serial, "等待识别 USB 共享网卡");
+        public string Status(string serial) => _status.GetValueOrDefault(serial ?? string.Empty, "等待识别 USB 共享网卡");
 
         private async Task MonitorAsync()
         {
@@ -30,6 +30,19 @@ namespace AdbDeviceVitals.Services
 
         private void Refresh()
         {
+            bool anyMetered = false;
+            foreach (var managed in AppSettings.ManagedDeviceList)
+            {
+                if (managed.MeteredOnUsb) { anyMetered = true; break; }
+            }
+            if (!anyMetered)
+            {
+                _retryAfter.Clear();
+                if (_status.Count > 0)
+                    _status = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                return;
+            }
+
             var status = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var active = new HashSet<Guid>();
             foreach (var nic in UsbTetherAdapter.Connected())

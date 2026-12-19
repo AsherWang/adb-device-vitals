@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Threading;
@@ -37,6 +38,9 @@ internal static class ParserTests
         TrafficSessionHistoryTests();
         CarrierMappingTests();
         TelecomTrafficTests();
+        BroadnetTrafficTests();
+        ProtectedSnapshotStoreTests();
+        ProcessAndStreamTimeoutTests().GetAwaiter().GetResult();
         Console.WriteLine(_failed == 0 ? "All parser tests passed." : _failed + " parser test(s) failed.");
         return _failed == 0 ? 0 : 1;
     }
@@ -115,6 +119,31 @@ internal static class ParserTests
         Equal(-11, value.RsrqDb, "NR RSRQ");
         Equal(18, value.SinrDb, "NR SINR");
         Equal(5, value.SignalLevel, "signal level");
+
+        // 回归：复用上一轮快照副本（DeviceMonitor 每轮 seed.Copy()）时，5G 切 4G、4G 数值变化、完全无信号都必须刷新。
+        string lteFirst = "mSignalStrength=SignalStrength:{mLte=CellSignalStrengthLte: rssi=-71 rsrp=-96 rsrq=-9 rssnr=120 level=3,mNr=CellSignalStrengthNr:{ ssRsrp = 2147483647 ssRsrq = 2147483647 ssSinr = 2147483647 level = 0 },primary=CellSignalStrengthLte}";
+        DeviceSnapshot poll2 = value.Copy();
+        AdbParsers.ParseTelephony(lteFirst, poll2);
+        Equal(-96, poll2.RsrpDbm, "NR->LTE fallback RSRP on copied snapshot");
+        Equal(-9, poll2.RsrqDb, "NR->LTE fallback RSRQ on copied snapshot");
+        Equal(12, poll2.SinrDb, "NR->LTE fallback SINR on copied snapshot");
+        Equal(3, poll2.SignalLevel, "NR->LTE fallback level on copied snapshot");
+
+        string lteSecond = "mSignalStrength=SignalStrength:{mLte=CellSignalStrengthLte: rssi=-85 rsrp=-112 rsrq=-15 rssnr=-20 level=1,mNr=CellSignalStrengthNr:{ ssRsrp = 2147483647 ssRsrq = 2147483647 ssSinr = 2147483647 level = 0 },primary=CellSignalStrengthLte}";
+        DeviceSnapshot poll3 = poll2.Copy();
+        AdbParsers.ParseTelephony(lteSecond, poll3);
+        Equal(-112, poll3.RsrpDbm, "LTE->LTE refresh RSRP on copied snapshot");
+        Equal(-15, poll3.RsrqDb, "LTE->LTE refresh RSRQ on copied snapshot");
+        Equal(-2, poll3.SinrDb, "LTE->LTE refresh SINR on copied snapshot");
+        Equal(1, poll3.SignalLevel, "LTE->LTE refresh level on copied snapshot");
+
+        string noSignal = "mSignalStrength=SignalStrength:{mLte=CellSignalStrengthLte: rssi=2147483647 rsrp=2147483647 rsrq=2147483647 rssnr=2147483647 level=0,mNr=CellSignalStrengthNr:{ ssRsrp = 2147483647 ssRsrq = 2147483647 ssSinr = 2147483647 level = 0 }}";
+        DeviceSnapshot poll4 = poll3.Copy();
+        AdbParsers.ParseTelephony(noSignal, poll4);
+        Equal(null, poll4.RsrpDbm, "no-signal clears stale RSRP");
+        Equal(null, poll4.RsrqDb, "no-signal clears stale RSRQ");
+        Equal(null, poll4.SinrDb, "no-signal clears stale SINR");
+        Equal(null, poll4.SignalLevel, "no-signal clears stale SignalLevel");
     }
 
     private static void DualSimSignal()
@@ -132,14 +161,36 @@ internal static class ParserTests
         Equal(1, AdbParsers.ParseActiveDataPhoneId(sample), "active data phoneId");
 
         DeviceSnapshot value = new DeviceSnapshot();
-        value.NetworkType = "LTE"; // getprop 首段是 LTE，不能覆盖数据卡的 NR
-        AdbParsers.ParseTelephony(sample, value, AdbParsers.ParseActiveDataPhoneId(sample));
+        int? dataPhoneId = AdbParsers.ParseActiveDataPhoneId(sample);
+        AdbParsers.ParseRadioProperties("LTE,NR_SA", "中国移动,中国电信", value, dataPhoneId);
+        Equal("中国电信", value.OperatorName, "dual-sim radio operator picks data slot");
+        Equal("NR_SA", value.NetworkType, "dual-sim radio network picks data slot");
+        AdbParsers.ParseTelephony(sample, value, dataPhoneId);
         Equal(-82, value.RsrpDbm, "data card NR RSRP");
         Equal(-11, value.RsrqDb, "data card NR RSRQ");
         Equal(28, value.SinrDb, "data card NR SINR");
         Equal(2, value.SignalLevel, "data card signal level");
         Equal("NR", value.NetworkType, "data card network type");
         Equal(1, value.SignalPhoneId, "signal source phoneId");
+
+        // 卡槽 0 空置、仅卡槽 1 插卡时（如 ",中国广电"），未指定 phoneId 也不能截出空串。
+        DeviceSnapshot slot1Only = new DeviceSnapshot();
+        AdbParsers.ParseRadioProperties(",NR", ",中国广电", slot1Only, null);
+        Equal("中国广电", slot1Only.OperatorName, "empty slot 0 falls back to non-empty operator");
+        Equal("NR", slot1Only.NetworkType, "empty slot 0 falls back to non-empty network");
+
+        // 明确指定空置的卡槽 1（"中国移动,"）时，不能冒用卡槽 0 的运营商。
+        DeviceSnapshot emptyTargetSlot = new DeviceSnapshot();
+        AdbParsers.ParseRadioProperties("LTE,", "中国移动,", emptyTargetSlot, 1);
+        Equal(string.Empty, emptyTargetSlot.OperatorName, "explicit empty slot does not borrow other slot operator");
+
+        // 合并 getprop 输出切分测试。
+        AdbParsers.SplitCombinedProperties("LTE,NR_SA\n" + AdbParsers.PropertySeparator + "\n中国移动,中国电信\n", out string propNet, out string propOp);
+        Equal("LTE,NR_SA", propNet, "combined prop first segment");
+        Equal("中国移动,中国电信", propOp, "combined prop second segment");
+        AdbParsers.SplitCombinedProperties("NR", out string singleFirst, out string singleSecond);
+        Equal("NR", singleFirst, "combined prop missing separator keeps first");
+        Equal(string.Empty, singleSecond, "combined prop missing separator clears second");
     }
 
     private static void PcHotspotUpstreamTests()
@@ -219,6 +270,10 @@ internal static class ParserTests
         Equal(false, UpdateChecker.IsNewerVersion("nope", current), "invalid tag");
         Equal(true, UpdateChecker.HashMatches("abc  AdbDeviceVitals-win-x64.zip\n", UpdateChecker.PackageFileName, "abc"), "hash match");
         Equal(false, UpdateChecker.HashMatches("def  AdbDeviceVitals-win-x64.zip\n", UpdateChecker.PackageFileName, "abc"), "hash mismatch");
+        Equal("v0.2.1", UpdateChecker.ParseLatestTag("{\"tag_name\":\" v0.2.1 \",\"author\":{\"tag_name\":\"nested\"}}"), "parse release tag_name ignores nested");
+        Equal(string.Empty, UpdateChecker.ParseLatestTag("{\"name\":\"no-tag\"}"), "parse release tag_name missing");
+        Equal(string.Empty, UpdateChecker.ParseLatestTag("not-json"), "parse release tag_name invalid json");
+        Equal(string.Empty, UpdateChecker.ParseLatestTag("[{\"tag_name\":\"v1.0.0\"}]"), "parse release tag_name non-object");
         Equal(true, UpdateChecker.IsDevelopmentBuild(@"D:\src\AdbDeviceVitals\bin\Release\AdbDeviceVitals.exe"), "dev release path");
         Equal(false, UpdateChecker.IsDevelopmentBuild(@"C:\Users\TestUser\Desktop\AdbDeviceVitals.exe"), "desktop path");
         Equal(true, UpdateChecker.ShouldCheckAutomatically(@"C:\Users\TestUser\Desktop\AdbDeviceVitals.exe"), "installed exe");
@@ -529,8 +584,36 @@ internal static class ParserTests
             "non-boolean value rejected");
         Equal(false, SettingsFile.Parse("{\"LastUpdateCheckUtc\": \"nope\"}").LastUpdateCheckUtc.HasValue,
             "bad timestamp ignored");
-        Equal(true, SettingsFile.Serialize(null).IndexOf("\"schema\": 1", StringComparison.Ordinal) >= 0,
-            "serialize null uses defaults");
+        Equal(true, SettingsFile.Serialize(null).IndexOf("\"schema\": 2", StringComparison.Ordinal) >= 0,
+            "serialize null uses schema 2 defaults");
+
+        // Schema 2 结构化 Devices 数组往返与优先覆盖旧 ManagedDevices。
+        SettingsData schema2 = new SettingsData
+        {
+            ManagedDevices = "dev-a|1|1|2|0|1|8.5;dev-b|-1|2|1"
+        };
+        string schema2Json = SettingsFile.Serialize(schema2);
+        Equal(true, schema2Json.IndexOf("\"Devices\": [", StringComparison.Ordinal) >= 0, "schema 2 writes Devices array");
+        Equal(true, schema2Json.IndexOf("\"Carrier\": \"Telecom\"", StringComparison.Ordinal) >= 0, "schema 2 writes carrier enum name");
+        SettingsData schema2Round = SettingsFile.Parse(schema2Json);
+        Equal(2, schema2Round.Schema, "schema 2 roundtrip version");
+        IList<ManagedDevice> schema2Devices = ManagedDeviceStore.Parse(schema2Round.ManagedDevices);
+        Equal(2, schema2Devices.Count, "schema 2 device count");
+        Equal("dev-a", schema2Devices[0].Serial, "schema 2 device 0 serial");
+        Equal(TrafficCarrier.Telecom, schema2Devices[0].Carrier, "schema 2 device 0 carrier");
+        Equal(false, schema2Devices[0].MeteredOnUsb, "schema 2 device 0 metered");
+        Equal(true, schema2Devices[0].AutoScreenOff, "schema 2 device 0 screen off");
+        Near(8.5, schema2Devices[0].RemainingThresholdG, "schema 2 device 0 threshold");
+
+        // 手改 Devices 数组优先于旧 ManagedDevices 管道串。
+        string overrideJson = "{\"schema\":2,\"ManagedDevices\":\"old|0|1|1\",\"Devices\":[{\"Serial\":\"new-phone\",\"Slot\":0,\"Priority\":1,\"Carrier\":\"Broadnet\",\"MeteredOnUsb\":true,\"AutoScreenOff\":true,\"RemainingThresholdG\":12}]}";
+        SettingsData overridden = SettingsFile.Parse(overrideJson);
+        IList<ManagedDevice> overriddenList = ManagedDeviceStore.Parse(overridden.ManagedDevices);
+        Equal(1, overriddenList.Count, "structured Devices overrides legacy string");
+        Equal("new-phone", overriddenList[0].Serial, "structured Devices serial wins");
+        Equal(TrafficCarrier.Broadnet, overriddenList[0].Carrier, "structured Devices carrier wins");
+        Equal(true, overriddenList[0].AutoScreenOff, "structured Devices autoScreenOff wins");
+        Near(12.0, overriddenList[0].RemainingThresholdG, "structured Devices threshold wins");
 
         // \u 转义与控制字符。
         SettingsData unicode = SettingsFile.Parse("{\"TargetDeviceSerial\": \"ab\\u0063d\", \"AdbDirectory\": \"a\\tb\"}");
@@ -834,18 +917,54 @@ internal static class ParserTests
 
             DeviceSnapshot sample = new DeviceSnapshot();
             sample.Connected = true;
+            sample.DeviceSerial = "serial-alpha";
+            sample.UsbTetheringClients = 2;
             string csvDirectory = Path.Combine(directory, "csv");
             CsvLogger csv = new CsvLogger(csvDirectory);
             csv.Append(sample);
             string csvFile = Path.Combine(csvDirectory,
                 sample.Timestamp.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".csv");
             Equal(true, File.Exists(csvFile), "csv log should be written");
+            string[] csvLines = File.ReadAllLines(csvFile);
+            Equal(true, csvLines[0].EndsWith(",device_serial,usb_tether_clients", StringComparison.Ordinal), "csv header includes device_serial and usb_tether_clients");
+            Equal(15, csvLines[1].Split(',').Length, "csv row has 15 columns");
+            Equal(true, csvLines[1].EndsWith(",\"serial-alpha\",2", StringComparison.Ordinal), "csv row records device serial and usb clients");
             using (FileStream hold = new FileStream(csvFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
                 Exception blocked = null;
                 try { csv.Append(sample); } catch (Exception ex) { blocked = ex; }
                 Equal(null, blocked, "locked csv log must not throw");
             }
+
+            // 兼容旧版 13 列表头 CSV：追加行保持 13 列不串列。
+            string legacyDir = Path.Combine(directory, "csv-legacy");
+            Directory.CreateDirectory(legacyDir);
+            string legacyFile = Path.Combine(legacyDir,
+                sample.Timestamp.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".csv");
+            File.WriteAllText(legacyFile,
+                "timestamp,battery_percent,temperature_c,voltage_v,power_source,network,rsrp_dbm,rsrq_db,sinr_db,download_mbps,upload_mbps,hotspot_clients,thermal_status\n",
+                new System.Text.UTF8Encoding(false));
+            new CsvLogger(legacyDir).Append(sample);
+            string[] legacyLines = File.ReadAllLines(legacyFile);
+            Equal(2, legacyLines.Length, "legacy csv appended one row");
+            Equal(13, legacyLines[1].Split(',').Length, "legacy csv row keeps 13 columns");
+
+            // RotatingFileLog 超限滚动裁剪：原地保留完整行尾部，不截断 UTF-8 字符。
+            string rotatingFile = Path.Combine(directory, "rotating.log");
+            using (StreamWriter writer = new StreamWriter(rotatingFile, false, new System.Text.UTF8Encoding(false)))
+            {
+                for (int i = 0; i < 120; i++)
+                    writer.WriteLine($"line-{i:000}-中文诊断内容-abcdefghijklmnopqrstuvwxyz");
+            }
+            long beforeLen = new FileInfo(rotatingFile).Length;
+            Equal(true, beforeLen > 4096, "rotating test file seeded over 4KB");
+            RotatingFileLog.AppendLine(rotatingFile, "tail-marker", maxBytes: 2048, keepBytes: 1024);
+            long afterLen = new FileInfo(rotatingFile).Length;
+            Equal(true, afterLen < 2048, "rotating log trimmed under maxBytes");
+            string[] keptLines = File.ReadAllLines(rotatingFile);
+            Equal(true, keptLines.Length > 1 && keptLines[0].StartsWith("line-", StringComparison.Ordinal),
+                "rotating log aligns to complete line start");
+            Equal("tail-marker", keptLines[keptLines.Length - 1], "rotating log appends new line at tail");
         }
         finally
         {
@@ -1069,7 +1188,12 @@ internal static class ParserTests
         Near(138.85 * 1048576, traffic.Packages[0].RemainKb, "telecom general remain kb");
         Near((16.15 + 26.80) * 1048576, traffic.MonthlyUsedKb, "telecom monthly used kb");
         Equal("57.09", traffic.Balance, "telecom balance");
+        Equal("42.95 G", traffic.MonthlyUsed, "telecom monthly used includes G unit");
         Equal("42.95", TrafficFormatG(traffic.MonthlyUsedKb), "telecom monthly used display");
+
+        BroadnetTraffic telecomDom = TelecomTrafficParser.ParseDom(
+            "{\"phone\":\"189****1234\",\"balance\":\"57.09\",\"packages\":[{\"name\":\"通用流量\",\"used\":\"16.15\",\"remain\":\"138.85\",\"total\":\"\",\"unit\":\"G\"}]}");
+        Equal("16.15 G", telecomDom?.MonthlyUsed, "telecom DOM monthly used includes G unit");
 
         // 只有一类流量时也能解析（省级账号可能没有专用包）。
         string onePackage = "{\"data\":{\"remainingGeneralData\":\"10GB\",\"usedGeneralData\":\"2GB\","
@@ -1099,6 +1223,143 @@ internal static class ParserTests
                 Console.Error.WriteLine("FAIL telecom bad response parsed as valid: " + bad);
                 _failed++;
             }
+        }
+    }
+
+    private static void BroadnetTrafficTests()
+    {
+        const double G = 1048576.0;
+        string resJson = "{\"data\":{\"intfResultBean\":{\"userResList\":["
+            + "{\"discntName\":\"国内通用流量\",\"highFee\":104857600,\"balance\":62914560,\"addupValue\":41943040},"
+            + "{\"discntName\":\"上月结转流量\",\"highFee\":20971520,\"balance\":0,\"addupValue\":20971520}"
+            + "]}}}";
+        string billJson = "{\"data\":{\"balance\":\"85.40\",\"contentList\":[{\"title\":\"当月消费\",\"list\":[{\"name\":\"消费合计\",\"value\":\"14.50\"}]}]}}";
+
+        BroadnetTraffic api = BroadnetTrafficParser.ParseApi(resJson, billJson);
+        if (api == null)
+        {
+            Console.Error.WriteLine("FAIL broadnet API parse: null result");
+            _failed++;
+            return;
+        }
+        Equal(2, api.Packages.Count, "broadnet api package count");
+        Equal("85.40", api.Balance, "broadnet api balance");
+        Equal("14.50", api.MonthlySpend, "broadnet api spend");
+        Near(60 * G, api.MonthlyUsedKb, "broadnet api monthly used kb");
+        Equal("60 G", api.MonthlyUsed, "broadnet api monthly used includes G unit");
+        Near(60.0, api.RemainingG.Value, "broadnet api remaining G");
+
+        // DOM 兜底：G 与 M 混合单位包必须统一换算后再汇总 MonthlyUsed，不能把 512 M 当 512 G 相加。
+        string domJson = "{\"phone\":\"192****0001\",\"balance\":\"85.40\",\"spend\":\"14.50\",\"packages\":["
+            + "{\"name\":\"通用流量\",\"used\":\"10\",\"remain\":\"90\",\"total\":\"100\",\"unit\":\"G\"},"
+            + "{\"name\":\"定向加油包\",\"used\":\"512\",\"remain\":\"512\",\"total\":\"1024\",\"unit\":\"M\"}"
+            + "]}";
+        BroadnetTraffic dom = BroadnetTrafficParser.ParseDom(domJson);
+        if (dom == null)
+        {
+            Console.Error.WriteLine("FAIL broadnet DOM parse: null result");
+            _failed++;
+            return;
+        }
+        Near(10.5 * G, dom.MonthlyUsedKb, "broadnet dom mixed M/G used kb");
+        Equal("10.5 G", dom.MonthlyUsed, "broadnet dom mixed M/G monthly used text");
+        Near(90.5, dom.RemainingG.Value, "broadnet dom mixed M/G remaining G");
+    }
+
+    private static void ProtectedSnapshotStoreTests()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "adv-dpapi-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, "session.json");
+            const string secret = "{\"sessionId\":\"secret-token-xyz-12345\"}";
+
+            ProtectedSnapshotStore.WriteText(path, secret);
+            string diskCipher = File.ReadAllText(path);
+            Equal(true, diskCipher.StartsWith(ProtectedSnapshotStore.Prefix, StringComparison.Ordinal), "dpapi file starts with prefix");
+            Equal(false, diskCipher.Contains("secret-token-xyz-12345", StringComparison.Ordinal), "dpapi file hides plaintext secret");
+            Equal(secret, ProtectedSnapshotStore.ReadText(path), "dpapi roundtrip restores plaintext");
+
+            // 历史明文 JSON 读取后原地自动升级为 DPAPI 密文。
+            string legacyPath = Path.Combine(dir, "legacy.json");
+            File.WriteAllText(legacyPath, secret);
+            Equal(secret, ProtectedSnapshotStore.ReadText(legacyPath), "legacy plaintext still readable");
+            string upgraded = File.ReadAllText(legacyPath);
+            Equal(true, upgraded.StartsWith(ProtectedSnapshotStore.Prefix, StringComparison.Ordinal), "legacy plaintext upgraded to dpapi");
+
+            // 损坏密文安全返回空串，不抛异常。
+            string badPath = Path.Combine(dir, "bad.json");
+            File.WriteAllText(badPath, ProtectedSnapshotStore.Prefix + "not-valid-base64!!!");
+            Equal(string.Empty, ProtectedSnapshotStore.ReadText(badPath), "corrupted dpapi returns empty");
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    private static async Task ProcessAndStreamTimeoutTests()
+    {
+        // 1) 进程超时：必须按 timeoutMs 终止并返回 -2，不能挂死。
+        Stopwatch sw = Stopwatch.StartNew();
+        CommandResult timedOut = AdbClient.RunProcess("cmd.exe", "/c ping -n 6 127.0.0.1 >nul", 400);
+        sw.Stop();
+        Equal(-2, timedOut.ExitCode, "timed out process returns -2");
+        Equal(true, sw.Elapsed < TimeSpan.FromSeconds(4), "timed out process returns promptly");
+
+        // 2) 子进程继承 stdout 句柄（模拟 adb 拉起后台 fork-server）：主进程退出后不能被后台子进程永久卡死。
+        sw.Restart();
+        CommandResult inherited = AdbClient.RunProcess("cmd.exe", "/c \"echo daemon-ready & start /b ping -n 6 127.0.0.1\"", 3000);
+        sw.Stop();
+        Equal(0, inherited.ExitCode, "inherited pipe parent exit code");
+        Equal(true, inherited.Output.Contains("daemon-ready"), "inherited pipe retains parent stdout");
+        Equal(true, sw.Elapsed < TimeSpan.FromSeconds(3.5), "inherited pipe does not block until background child exits");
+
+        // 3) 更新流下载：中途断流必须响应 CancellationToken，超限包必须抛 InvalidOperationException。
+        bool cancelled = false;
+        using (CancellationTokenSource cts = new CancellationTokenSource(150))
+        {
+            try
+            {
+                await UpdateChecker.CopyStreamWithLimitAsync(new StalledStream(), Stream.Null, 1024 * 1024, cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled = true;
+            }
+        }
+        Equal(true, cancelled, "stalled update stream honors cancellation timeout");
+
+        bool oversized = false;
+        try
+        {
+            using (MemoryStream big = new MemoryStream(new byte[2048]))
+                await UpdateChecker.CopyStreamWithLimitAsync(big, Stream.Null, 1024, CancellationToken.None);
+        }
+        catch (InvalidOperationException)
+        {
+            oversized = true;
+        }
+        Equal(true, oversized, "oversized update stream rejected");
+    }
+
+    private sealed class StalledStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(10), cancellationToken).ConfigureAwait(false);
+            return 0;
         }
     }
 

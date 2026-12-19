@@ -27,6 +27,12 @@ jobs:
         shell: pwsh
         run: .\build.ps1
 
+      - name: Run unit tests
+        shell: pwsh
+        run: |
+          dotnet build tests/AdbDeviceVitals.Tests.csproj -c Release -tl:off
+          dotnet tests/bin/Release/net10.0-windows10.0.19041.0/ParserTests.dll
+
       - name: Package portable release
         shell: pwsh
         run: |

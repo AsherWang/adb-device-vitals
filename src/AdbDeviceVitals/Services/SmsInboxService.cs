@@ -112,10 +112,10 @@ namespace AdbDeviceVitals.Services
                 _lastPollUtc = utcNow;
             }
 
-            return Task.Run(delegate { return PollCore(serial); });
+            return PollCoreAsync(serial);
         }
 
-        private SmsPollResult PollCore(string serial)
+        private async Task<SmsPollResult> PollCoreAsync(string serial)
         {
             try
             {
@@ -124,7 +124,7 @@ namespace AdbDeviceVitals.Services
 
                 if (baseline <= 0)
                 {
-                    CommandResult clock = _adb.RunShellAsync(serial, "date +%s", 5000).Result;
+                    CommandResult clock = await _adb.RunShellAsync(serial, "date +%s", 5000).ConfigureAwait(false);
                     long seconds;
                     if (!clock.Success || !long.TryParse(clock.Output.Trim(), NumberStyles.None,
                         CultureInfo.InvariantCulture, out seconds) || seconds <= 0)
@@ -144,7 +144,7 @@ namespace AdbDeviceVitals.Services
                     + " --projection _id:address:date:body"
                     + " --where 'date>" + baseline.ToString(CultureInfo.InvariantCulture) + "'"
                     + " --sort '_id DESC'";
-                CommandResult result = _adb.RunShellAsync(serial, command, 10000).Result;
+                CommandResult result = await _adb.RunShellAsync(serial, command, 10000).ConfigureAwait(false);
                 string output = result.Output ?? string.Empty;
                 string error = result.Error ?? string.Empty;
 

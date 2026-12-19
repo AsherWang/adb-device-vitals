@@ -24,7 +24,7 @@ New-Item -ItemType Directory -Force -Path $output | Out-Null
 # Framework-dependent single file: still one runnable exe, so the self-update script is unchanged.
 # The target machine needs Microsoft Windows Desktop Runtime 10.
 $publishArgs = @(
-    'publish', $project, '-c', 'Release', '-o', $stage, '-tl:off',
+    'publish', $project, '-c', 'Release', '-r', 'win-x64', '-o', $stage, '-tl:off',
     '-p:PublishSingleFile=true',
     '-p:SelfContained=false',
     '-p:DebugType=none',

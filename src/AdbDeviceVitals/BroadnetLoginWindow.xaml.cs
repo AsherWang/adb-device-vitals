@@ -123,11 +123,11 @@ namespace AdbDeviceVitals
 
         private void OnWebResourceResponseReceived(object sender, CoreWebView2WebResourceResponseReceivedEventArgs e)
         {
+            if (!_captureApiResponses) return;
             string url = e.Request != null ? e.Request.Uri : string.Empty;
             string key = NormalizeApiKey(url);
             if (key == null) return;
-            TraceHook?.Invoke("webresp hit key=" + key + " capture=" + (_captureApiResponses ? "1" : "0"));
-            if (!_captureApiResponses) return;
+            TraceHook?.Invoke("webresp hit key=" + key + " capture=1");
             try
             {
                 // GetContentAsync 是异步的，事件回调里 fire-and-forget 写入缓存。

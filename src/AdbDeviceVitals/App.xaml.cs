@@ -78,15 +78,20 @@ namespace AdbDeviceVitals
             // 自检自己会驱动 WebView 登录 / 读流量；跳过后台静默刷新，避免两条链路并发导航。
             _mainWindow.StartBackgroundWork(skipBroadnetAuto: selfTest || trafficTest);
 
-            if (selfTest)
-                Dispatcher.BeginInvoke(new Action(delegate { _mainWindow.RunBroadnetSelfTest(); }));
             if (trafficTest)
             {
-                // 先只做登录（快照有效则自动完成），再单独读一次流量。
-                // 不能调 RunBroadnetSelfTest——它会走完整的 OpenBroadnetAsync（含读流量），
-                // 与这里的 ReadTrafficAsync 并发操作同一个 WebView2 导致导航互相打断。
-                Dispatcher.BeginInvoke(new Action(async delegate { await _mainWindow.RunBroadnetLoginOnlyAsync(); }));
-                Dispatcher.BeginInvoke(new Action(async delegate { await _mainWindow.RunBroadnetTrafficTestAsync(); }));
+                // 先只做登录（快照有效则自动完成），再在同一条异步链路内顺序读一次流量。
+                // 不能拆成两次 BeginInvoke(Action)，否则 async void 在首个 await 返回后第二项会立即并发执行，
+                // 与登录流程同时操作同一个 WebView2 导致导航互相打断。
+                Dispatcher.BeginInvoke(new Action(async delegate
+                {
+                    await _mainWindow.RunBroadnetLoginOnlyAsync();
+                    await _mainWindow.RunBroadnetTrafficTestAsync();
+                }));
+            }
+            else if (selfTest)
+            {
+                Dispatcher.BeginInvoke(new Action(delegate { _mainWindow.RunBroadnetSelfTest(); }));
             }
         }
 
