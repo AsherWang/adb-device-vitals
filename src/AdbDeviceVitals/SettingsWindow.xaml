@@ -2,12 +2,133 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-        Title="设置" Width="880" Height="640"
-        MinWidth="760" MinHeight="560"
+        Title="设置" Width="920" Height="660"
+        MinWidth="780" MinHeight="560"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         ExtendsContentIntoTitleBar="True" WindowBackdropType="Mica"
-        FontFamily="Segoe UI" FontSize="13"
+        FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="13"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
         Loaded="Window_Loaded">
+    <Window.Resources>
+        <Style x:Key="PageTitleStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="24" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="#FF1A1A1A" />
+        </Style>
+
+        <Style x:Key="PageSubtitleStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="#FF616161" />
+            <Setter Property="Margin" Value="0,4,0,18" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+
+        <Style x:Key="SectionHeaderStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="#FF333333" />
+            <Setter Property="Margin" Value="2,0,0,8" />
+        </Style>
+
+        <Style x:Key="IconChipStyle" TargetType="Border">
+            <Setter Property="Width" Value="34" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Background" Value="#0A000000" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0,0,14,0" />
+        </Style>
+
+        <Style x:Key="IconGlyphStyle" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="Foreground" Value="#FF2E2E2E" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <Style x:Key="RowTitleStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13.5" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Foreground" Value="#FF1A1A1A" />
+        </Style>
+
+        <Style x:Key="RowDescStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="#FF666666" />
+            <Setter Property="Margin" Value="0,2,0,0" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+
+        <Style x:Key="CardDividerStyle" TargetType="Rectangle">
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Fill" Value="#0D000000" />
+        </Style>
+
+        <Style x:Key="FlatListItemStyle" TargetType="ListBoxItem">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0,0,0,8" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SettingsNavItem" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#FF2A2A2A" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Padding" Value="12,9" />
+            <Setter Property="Margin" Value="0,2" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Root" Background="Transparent" BorderBrush="Transparent"
+                                BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <Grid>
+                                <Rectangle x:Name="Indicator" Width="3" Height="16" RadiusX="1.5" RadiusY="1.5"
+                                           HorizontalAlignment="Left" Margin="-10,0,0,0"
+                                           Fill="#FF0067C0" Visibility="Collapsed" />
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="Glyph" Text="{TemplateBinding Uid}"
+                                               FontFamily="Segoe MDL2 Assets" FontSize="15"
+                                               Width="20" Margin="2,0,10,0" TextAlignment="Center"
+                                               Foreground="#FF4A4A4A" VerticalAlignment="Center" />
+                                    <ContentPresenter VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <!-- 先写悬停再写选中，确保当前选中项在鼠标悬停时不会被灰底覆盖。 -->
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="#0D000000" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="#EAFFFFFF" />
+                                <Setter TargetName="Root" Property="BorderBrush" Value="#14000000" />
+                                <Setter TargetName="Indicator" Property="Visibility" Value="Visible" />
+                                <Setter TargetName="Glyph" Property="Foreground" Value="#FF0067C0" />
+                                <Setter Property="Foreground" Value="#FF141414" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -19,307 +140,706 @@
 
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="216" />
+                <ColumnDefinition Width="220" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <!-- 左侧导航用自定义单选按钮实现：WPF-UI 的 NavigationView 会自带内容区，
-                 放在窄列里会把菜单文字裁掉，这里只需要一个 Win11 设置样式的左栏。 -->
-            <Border Grid.Column="0" Padding="8,14,8,12">
-                <Border.Resources>
-                    <Style x:Key="SettingsNavItem" TargetType="RadioButton">
-                        <Setter Property="Foreground" Value="#FF1B1B1B" />
-                        <Setter Property="FontSize" Value="13" />
-                        <Setter Property="Padding" Value="16,9" />
-                        <Setter Property="Margin" Value="0,2" />
-                        <Setter Property="HorizontalAlignment" Value="Stretch" />
-                        <Setter Property="Cursor" Value="Hand" />
-                        <Setter Property="Template">
-                            <Setter.Value>
-                                <ControlTemplate TargetType="RadioButton">
-                                    <Border x:Name="Root" Background="Transparent" CornerRadius="5"
-                                            Padding="{TemplateBinding Padding}">
-                                        <Grid>
-                                            <Rectangle x:Name="Indicator" Width="3" Height="16" RadiusX="1.5"
-                                                       HorizontalAlignment="Left" Margin="-12,0,0,0"
-                                                       Fill="#FF0067C0" Visibility="Collapsed" />
-                                            <ContentPresenter VerticalAlignment="Center" />
-                                        </Grid>
-                                    </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsChecked" Value="True">
-                                            <Setter TargetName="Root" Property="Background" Value="#FFFFFFFF" />
-                                            <Setter TargetName="Indicator" Property="Visibility" Value="Visible" />
-                                            <Setter Property="FontWeight" Value="SemiBold" />
-                                        </Trigger>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="Root" Property="Background" Value="#14000000" />
-                                        </Trigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </Setter.Value>
-                        </Setter>
-                    </Style>
-                </Border.Resources>
-                <StackPanel x:Name="Nav">
-                    <RadioButton x:Name="NavDevices" Content="ADB 与设备" IsChecked="True" Tag="1" GroupName="SettingsNav"
-                                 Style="{StaticResource SettingsNavItem}" Click="NavItem_Click" />
-                    <RadioButton x:Name="NavAutomation" Content="自动化" Tag="2" GroupName="SettingsNav"
-                                 Style="{StaticResource SettingsNavItem}" Click="NavItem_Click" />
-                    <RadioButton Content="短信与通知" Tag="3" GroupName="SettingsNav"
-                                 Style="{StaticResource SettingsNavItem}" Click="NavItem_Click" />
-                    <RadioButton x:Name="NavAnomalies" Content="异常日志" Tag="5" GroupName="SettingsNav"
-                                 Style="{StaticResource SettingsNavItem}" Click="NavItem_Click" />
-                    <RadioButton x:Name="NavAbout" Content="关于" Tag="4" GroupName="SettingsNav"
-                                 Style="{StaticResource SettingsNavItem}" Click="NavItem_Click" />
-                </StackPanel>
+            <!-- 左侧导航栏 -->
+            <Border Grid.Column="0" Background="#06000000" BorderBrush="#0F000000"
+                    BorderThickness="0,0,1,0" Padding="10,12,10,12">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel x:Name="Nav" Grid.Row="0">
+                        <RadioButton x:Name="NavDevices" Uid="&#xE8EA;" Content="ADB 与设备" IsChecked="True"
+                                     Tag="1" GroupName="SettingsNav" Style="{StaticResource SettingsNavItem}"
+                                     Click="NavItem_Click" />
+                        <RadioButton x:Name="NavAutomation" Uid="&#xE945;" Content="自动化"
+                                     Tag="2" GroupName="SettingsNav" Style="{StaticResource SettingsNavItem}"
+                                     Click="NavItem_Click" />
+                        <RadioButton x:Name="NavSms" Uid="&#xE8BD;" Content="短信与通知"
+                                     Tag="3" GroupName="SettingsNav" Style="{StaticResource SettingsNavItem}"
+                                     Click="NavItem_Click" />
+                        <RadioButton x:Name="NavAnomalies" Uid="&#xE7BA;" Content="异常日志"
+                                     Tag="5" GroupName="SettingsNav" Style="{StaticResource SettingsNavItem}"
+                                     Click="NavItem_Click" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="1">
+                        <Rectangle Height="1" Fill="#0D000000" Margin="6,8,6,8" />
+                        <RadioButton x:Name="NavAbout" Uid="&#xE946;" Content="关于"
+                                     Tag="4" GroupName="SettingsNav" Style="{StaticResource SettingsNavItem}"
+                                     Click="NavItem_Click" />
+                    </StackPanel>
+                </Grid>
             </Border>
 
-            <ScrollViewer x:Name="SettingsPages" Grid.Column="1" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
-                <Grid Margin="26,16,26,24">
+            <!-- 右侧常规设置页容器 -->
+            <ScrollViewer x:Name="SettingsPages" Grid.Column="1" VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
+                <Grid Margin="28,16,28,24" MaxWidth="760">
+                    <!-- Page 1: ADB 与设备 -->
                     <StackPanel x:Name="Page1" Visibility="Visible">
-                        <TextBlock Text="ADB 与设备" FontSize="26" FontWeight="SemiBold" />
+                        <TextBlock Text="ADB 与设备" Style="{StaticResource PageTitleStyle}" />
+                        <TextBlock Text="配置 Android 调试桥路径，管理参与状态监控与网络共享自动切换的手机"
+                                   Style="{StaticResource PageSubtitleStyle}" />
 
-                        <TextBlock Text="ADB 目录" FontSize="15" FontWeight="SemiBold" Margin="0,20,0,10" />
-                        <ui:Card Margin="0,0,0,20">
-                            <StackPanel Margin="16,14">
-                                <Grid>
+                        <TextBlock Text="ADB 环境" Style="{StaticResource SectionHeaderStyle}" />
+                        <ui:Card Padding="0" Margin="0,0,0,18"
+         Background="#F7FFFFFF" BorderBrush="#0C000000"
+         HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                            <StackPanel>
+                                <Grid Margin="16,14,16,12">
                                     <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <ui:TextBox Grid.Column="0" x:Name="AdbDirectoryBox" PlaceholderText="留空时从程序目录、Android SDK 和 PATH 自动查找" VerticalContentAlignment="Center" />
-                                    <Button Grid.Column="1" x:Name="BrowseButton" Content="浏览…" Padding="14,6" Margin="8,0,0,0" Click="BrowseButton_Click" />
+                                    <Border Grid.Column="0" Style="{StaticResource IconChipStyle}">
+                                        <TextBlock Text="&#xE756;" Style="{StaticResource IconGlyphStyle}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                        <TextBlock Text="platform-tools 目录" Style="{StaticResource RowTitleStyle}" />
+                                        <TextBlock Text="留空时按程序目录、Android SDK 与系统 PATH 顺序自动查找"
+                                                   Style="{StaticResource RowDescStyle}" />
+                                    </StackPanel>
+                                    <ui:Button Grid.Column="2" x:Name="ClearAdbButton" Content="恢复自动查找"
+                                               Appearance="Secondary" Padding="12,5" VerticalAlignment="Center"
+                                               Click="ClearAdbButton_Click" />
                                 </Grid>
+
+                                <Rectangle Style="{StaticResource CardDividerStyle}" />
+
+                                <StackPanel Margin="16,14,16,14">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <ui:TextBox Grid.Column="0" x:Name="AdbDirectoryBox"
+                                                    PlaceholderText="留空时从程序目录、Android SDK 和 PATH 自动查找"
+                                                    VerticalContentAlignment="Center" />
+                                        <ui:Button Grid.Column="1" x:Name="BrowseButton" Content="浏览…"
+                                                   Appearance="Secondary" Padding="16,6" Margin="8,0,0,0"
+                                                   Click="BrowseButton_Click" />
+                                    </Grid>
+                                    <StackPanel Orientation="Horizontal" Margin="2,10,0,0">
+                                        <Ellipse x:Name="AdbPathHintDot" Width="6" Height="6" Fill="#FF16A34A"
+                                                 VerticalAlignment="Center" Margin="0,0,7,0" />
+                                        <TextBlock x:Name="AdbPathHintText" Text="" FontSize="11.5"
+                                                   Foreground="#FF616161" TextWrapping="Wrap"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </StackPanel>
                             </StackPanel>
                         </ui:Card>
 
-                        <TextBlock Text="设备" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
-                        <ui:Card Margin="0,0,0,20">
-                            <StackPanel Margin="16,14">
-                                <Grid>
+                        <TextBlock Text="受管设备" Style="{StaticResource SectionHeaderStyle}" />
+                        <ui:Card Padding="0" Margin="0,0,0,18"
+         Background="#F7FFFFFF" BorderBrush="#0C000000"
+         HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                            <StackPanel>
+                                <Grid Margin="16,14,16,14">
                                     <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" x:Name="DeviceStatusText" Text="" FontSize="13"
-                                               VerticalAlignment="Center" TextWrapping="Wrap" />
-                                    <Button Grid.Column="1" x:Name="RefreshDevicesButton" Content="刷新列表" Padding="12,5"
-                                            Margin="8,0,0,0" Click="RefreshDevicesButton_Click" />
-                                    <ui:Button Grid.Column="2" x:Name="AddDeviceButton" Content="＋ 添加设备" Appearance="Primary"
-                                               Padding="14,5" Margin="8,0,0,0" Click="AddDeviceButton_Click" />
+                                    <Border Grid.Column="0" Style="{StaticResource IconChipStyle}">
+                                        <TextBlock Text="&#xE8EA;" Style="{StaticResource IconGlyphStyle}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                        <TextBlock Text="受管手机列表" Style="{StaticResource RowTitleStyle}" />
+                                        <TextBlock x:Name="DeviceSummaryText" Text="正在读取设备状态…"
+                                                   Style="{StaticResource RowDescStyle}" />
+                                    </StackPanel>
+                                    <ui:Button Grid.Column="2" x:Name="RefreshDevicesButton" Content="刷新列表"
+                                               Appearance="Secondary" Padding="12,6" VerticalAlignment="Center"
+                                               Click="RefreshDevicesButton_Click" />
+                                    <ui:Button Grid.Column="3" x:Name="AddDeviceButton" Content="＋ 添加设备"
+                                               Appearance="Primary" Padding="14,6" Margin="8,0,0,0"
+                                               VerticalAlignment="Center" Click="AddDeviceButton_Click" />
                                 </Grid>
 
-                                <ListBox x:Name="ManagedDeviceListBox" Margin="0,12,0,0" MinHeight="96" MaxHeight="240"
-                                         SelectionMode="Single" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                                <Border x:Name="DeviceStatusBanner" Visibility="Collapsed"
+                                        Margin="16,0,16,12" Padding="12,8" CornerRadius="6"
+                                        Background="#14D97706" BorderBrush="#38D97706" BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE7BA;" FontFamily="Segoe MDL2 Assets" FontSize="13"
+                                                   Foreground="#FFB45309" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                        <TextBlock x:Name="DeviceStatusText" Text="" FontSize="12"
+                                                   Foreground="#FF92400E" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+
+                                <Rectangle Style="{StaticResource CardDividerStyle}" />
+
+                                <ListBox x:Name="ManagedDeviceListBox" BorderThickness="0" Background="Transparent"
+                                         Padding="14,12,14,4" MaxHeight="290" SelectionMode="Single"
+                                         HorizontalContentAlignment="Stretch"
+                                         ItemContainerStyle="{StaticResource FlatListItemStyle}"
+                                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                                     <ListBox.ItemTemplate>
                                         <DataTemplate>
-                                            <Grid Margin="2,4">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" />
-                                                    <TextBlock Text="{Binding Status}" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap" />
-                                                </StackPanel>
-                                                <Button Grid.Column="1" Content="⚙ 设置" Padding="10,5"
-                                                        VerticalAlignment="Center" Click="EditManagedDevice_Click" />
-                                            </Grid>
+                                            <Border x:Name="DeviceRowBorder" CornerRadius="8" Padding="12,10"
+                                                    Background="#06000000" BorderBrush="#0D000000" BorderThickness="1">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <Border x:Name="DeviceIconBox" Grid.Column="0" Width="34" Height="34"
+                                                            CornerRadius="8" Background="#0D000000" Margin="0,0,12,0"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock x:Name="DeviceIconGlyph" Text="&#xE8EA;"
+                                                                   FontFamily="Segoe MDL2 Assets" FontSize="15"
+                                                                   Foreground="#FF4A4A4A"
+                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Border>
+
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <Border Background="#140067C0" CornerRadius="4" Padding="6,1"
+                                                                    Margin="0,0,7,0" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding PriorityBadge, Mode=OneWay}"
+                                                                           FontSize="11" FontWeight="SemiBold"
+                                                                           Foreground="#FF005A9E" />
+                                                            </Border>
+                                                            <TextBlock Text="{Binding DisplayName, Mode=OneWay}"
+                                                                       FontSize="13.5" FontWeight="SemiBold"
+                                                                       Foreground="#FF1A1A1A" VerticalAlignment="Center" />
+                                                            <TextBlock Text="{Binding SerialBadge, Mode=OneWay}"
+                                                                       FontSize="12" Foreground="#FF6E6E6E"
+                                                                       Margin="6,0,0,0" VerticalAlignment="Center" />
+                                                            <Border Background="#FF0067C0" CornerRadius="4" Padding="6,1"
+                                                                    Margin="8,0,0,0" VerticalAlignment="Center"
+                                                                    Visibility="{Binding ActiveBadgeVisibility, Mode=OneWay}">
+                                                                <TextBlock Text="当前使用" FontSize="10.5"
+                                                                           FontWeight="SemiBold" Foreground="#FFFFFFFF" />
+                                                            </Border>
+                                                        </WrapPanel>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                                            <Ellipse Width="6" Height="6" VerticalAlignment="Center"
+                                                                     Margin="0,0,6,0"
+                                                                     Fill="{Binding OnlineDotBrush, Mode=OneWay}" />
+                                                            <TextBlock Text="{Binding OnlineText, Mode=OneWay}"
+                                                                       FontSize="12" FontWeight="Medium"
+                                                                       Foreground="{Binding OnlineTextBrush, Mode=OneWay}"
+                                                                       VerticalAlignment="Center" />
+                                                            <TextBlock Text=" · " FontSize="12" Foreground="#FF999999"
+                                                                       VerticalAlignment="Center" />
+                                                            <TextBlock Text="{Binding MetaText, Mode=OneWay}"
+                                                                       FontSize="12" Foreground="#FF666666"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                    </StackPanel>
+
+                                                    <ui:Button Grid.Column="2" Content="配置" Appearance="Secondary"
+                                                               Padding="12,5" VerticalAlignment="Center"
+                                                               Click="EditManagedDevice_Click" />
+                                                </Grid>
+                                            </Border>
+                                            <DataTemplate.Triggers>
+                                                <DataTrigger Binding="{Binding IsActive, Mode=OneWay}" Value="True">
+                                                    <Setter TargetName="DeviceRowBorder" Property="BorderBrush" Value="#550067C0" />
+                                                    <Setter TargetName="DeviceRowBorder" Property="Background" Value="#080067C0" />
+                                                    <Setter TargetName="DeviceIconBox" Property="Background" Value="#140067C0" />
+                                                    <Setter TargetName="DeviceIconGlyph" Property="Foreground" Value="#FF0067C0" />
+                                                </DataTrigger>
+                                            </DataTemplate.Triggers>
                                         </DataTemplate>
                                     </ListBox.ItemTemplate>
                                 </ListBox>
-                                <TextBlock x:Name="EmptyDeviceText" Text="" FontSize="12" Opacity="0.62"
-                                           Margin="0,10,0,0" TextWrapping="Wrap" />
+
+                                <StackPanel x:Name="EmptyDevicePanel" Visibility="Collapsed"
+                                            HorizontalAlignment="Center" Margin="20,26,20,28">
+                                    <Border Width="44" Height="44" CornerRadius="10" Background="#0A000000"
+                                            HorizontalAlignment="Center" Margin="0,0,0,10">
+                                        <TextBlock Text="&#xE8EA;" FontFamily="Segoe MDL2 Assets" FontSize="20"
+                                                   Foreground="#FF7A7A7A"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <TextBlock Text="尚未添加受管手机" FontSize="13.5" FontWeight="SemiBold"
+                                               Foreground="#FF333333" HorizontalAlignment="Center" />
+                                    <TextBlock x:Name="EmptyDeviceText" Text="" FontSize="12" Foreground="#FF707070"
+                                               Margin="0,4,0,0" TextWrapping="Wrap" TextAlignment="Center"
+                                               MaxWidth="360" HorizontalAlignment="Center" />
+                                </StackPanel>
                             </StackPanel>
                         </ui:Card>
                     </StackPanel>
 
+                    <!-- Page 2: 自动化 -->
                     <StackPanel x:Name="Page2" Visibility="Collapsed">
-                        <TextBlock Text="自动化" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,16" />
+                        <TextBlock Text="自动化" Style="{StaticResource PageTitleStyle}" />
+                        <TextBlock Text="配置开机驻留、USB 网络共享守护及电脑移动热点联动"
+                                   Style="{StaticResource PageSubtitleStyle}" />
 
-                        <TextBlock Text="启动" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
-                        <ui:Card Margin="0,0,0,20">
+                        <TextBlock Text="系统启动" Style="{StaticResource SectionHeaderStyle}" />
+                        <ui:Card Padding="0" Margin="0,0,0,18"
+         Background="#F7FFFFFF" BorderBrush="#0C000000"
+         HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                             <Grid Margin="16,14">
                                 <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="开机自启动" FontSize="14" VerticalAlignment="Center" />
-                                <ui:ToggleSwitch Grid.Column="1" x:Name="RunAtStartupSwitch" VerticalAlignment="Center" />
+                                <Border Grid.Column="0" Style="{StaticResource IconChipStyle}">
+                                    <TextBlock Text="&#xE7E8;" Style="{StaticResource IconGlyphStyle}" />
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock Text="开机自启动" Style="{StaticResource RowTitleStyle}" />
+                                    <TextBlock Text="登录 Windows 后自动在后台启动并驻留系统托盘"
+                                               Style="{StaticResource RowDescStyle}" />
+                                </StackPanel>
+                                <ui:ToggleSwitch Grid.Column="2" x:Name="RunAtStartupSwitch" VerticalAlignment="Center" />
                             </Grid>
                         </ui:Card>
 
-                        <TextBlock Text="USB 网络共享" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
-                        <ui:Card Margin="0,0,0,20">
-                            <StackPanel Margin="16,8">
-                                <Grid Margin="0,10">
+                        <TextBlock Text="USB 网络共享与热点" Style="{StaticResource SectionHeaderStyle}" />
+                        <ui:Card Padding="0" Margin="0,0,0,18"
+         Background="#F7FFFFFF" BorderBrush="#0C000000"
+         HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                            <StackPanel>
+                                <Grid Margin="16,14">
                                     <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="启动后自动开启 USB 网络共享" FontSize="14" VerticalAlignment="Center" />
-                                    <ui:ToggleSwitch Grid.Column="1" x:Name="AutoEnableUsbTetheringSwitch" VerticalAlignment="Center" Margin="16,0,0,0" />
-                                </Grid>
-                                <Rectangle Height="1" Fill="#14000000" Margin="-16,8" />
-                                <Grid Margin="0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock Text="断开后自动重新开启" FontSize="14" VerticalAlignment="Center" />
-                                        <TextBlock x:Name="UsbRecoveryInfo" FontSize="14" Opacity="0.7"
-                                                   Margin="4,0,0,0" Padding="4" VerticalAlignment="Center" Background="Transparent"
-                                                   Focusable="True" Cursor="Help" AutomationProperties.Name="自动恢复说明"
-                                                   ToolTipService.ShowsToolTipOnKeyboardFocus="True">
-                                            <TextBlock.ToolTip>
-                                                <ToolTip>
-                                                    <TextBlock FontFamily="Microsoft YaHei UI" MaxWidth="280" TextWrapping="Wrap"
-                                                               Text="共享断开时重新开启。受管手机已开启共享时，程序也会检查电脑能否联网。连续检测失败后，尝试恢复连接或切换到备用设备。" />
-                                                </ToolTip>
-                                            </TextBlock.ToolTip>
-                                            <Run Text="&#xE946;" FontFamily="Segoe MDL2 Assets" />
-                                        </TextBlock>
+                                    <Border Grid.Column="0" Style="{StaticResource IconChipStyle}">
+                                        <TextBlock Text="&#xE88E;" Style="{StaticResource IconGlyphStyle}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="启动后自动开启 USB 网络共享" Style="{StaticResource RowTitleStyle}" />
+                                        <TextBlock Text="检测到受管手机连接时，自动打开手机侧 USB 网络共享"
+                                                   Style="{StaticResource RowDescStyle}" />
                                     </StackPanel>
-                                    <ui:ToggleSwitch Grid.Column="1" x:Name="AutoRecoverUsbTetheringSwitch" VerticalAlignment="Center" Margin="16,0,0,0" />
+                                    <ui:ToggleSwitch Grid.Column="2" x:Name="AutoEnableUsbTetheringSwitch"
+                                                     VerticalAlignment="Center" />
                                 </Grid>
-                                <Rectangle Height="1" Fill="#14000000" Margin="-16,8" />
-                                <Grid Margin="0,10">
+
+                                <Rectangle Style="{StaticResource CardDividerStyle}" />
+
+                                <Grid Margin="16,14">
                                     <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="启动后自动开启电脑热点" FontSize="14" VerticalAlignment="Center" />
-                                    <ui:ToggleSwitch Grid.Column="1" x:Name="AutoStartPcHotspotSwitch" VerticalAlignment="Center" Margin="16,0,0,0" />
+                                    <Border Grid.Column="0" Style="{StaticResource IconChipStyle}">
+                                        <TextBlock Text="&#xE895;" Style="{StaticResource IconGlyphStyle}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="断开后自动重新开启" Style="{StaticResource RowTitleStyle}"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock x:Name="UsbRecoveryInfo" FontSize="13" Opacity="0.65"
+                                                       Margin="4,0,0,0" Padding="4,1" VerticalAlignment="Center"
+                                                       Background="Transparent" Focusable="True" Cursor="Help"
+                                                       AutomationProperties.Name="自动恢复说明"
+                                                       ToolTipService.ShowsToolTipOnKeyboardFocus="True">
+                                                <TextBlock.ToolTip>
+                                                    <ToolTip>
+                                                        <TextBlock FontFamily="Microsoft YaHei UI" MaxWidth="280" TextWrapping="Wrap"
+                                                                   Text="共享断开时重新开启。受管手机已开启共享时，程序也会检查电脑能否联网。连续检测失败后，尝试恢复连接或切换到备用设备。" />
+                                                    </ToolTip>
+                                                </TextBlock.ToolTip>
+                                                <Run Text="&#xE946;" FontFamily="Segoe MDL2 Assets" />
+                                            </TextBlock>
+                                        </StackPanel>
+                                        <TextBlock Text="连接中断或电脑断网时自动尝试恢复，必要时按优先级切换到备用设备"
+                                                   Style="{StaticResource RowDescStyle}" />
+                                    </StackPanel>
+                                    <ui:ToggleSwitch Grid.Column="2" x:Name="AutoRecoverUsbTetheringSwitch"
+                                                     VerticalAlignment="Center" />
+                                </Grid>
+
+                                <Rectangle Style="{StaticResource CardDividerStyle}" />
+
+                                <Grid Margin="16,14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Style="{StaticResource IconChipStyle}">
+                                        <TextBlock Text="&#xE704;" Style="{StaticResource IconGlyphStyle}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="启动后自动开启电脑热点" Style="{StaticResource RowTitleStyle}" />
+                                        <TextBlock Text="共享网络就绪后，自动开启 Windows 移动热点供其他终端接入"
+                                                   Style="{StaticResource RowDescStyle}" />
+                                    </StackPanel>
+                                    <ui:ToggleSwitch Grid.Column="2" x:Name="AutoStartPcHotspotSwitch"
+                                                     VerticalAlignment="Center" />
                                 </Grid>
                             </StackPanel>
                         </ui:Card>
                     </StackPanel>
 
+                    <!-- Page 3: 短信与通知 -->
                     <StackPanel x:Name="Page3" Visibility="Collapsed">
-                        <TextBlock Text="短信与通知" FontSize="26" FontWeight="SemiBold" />
-                        <TextBlock Text="程序启动之后收到的新短信，历史短信不读取" FontSize="12" Opacity="0.65" Margin="0,4,0,20" />
+                        <TextBlock Text="短信与通知" Style="{StaticResource PageTitleStyle}" />
+                        <TextBlock Text="仅监听程序启动之后收到的新短信，不读取历史短信，也不写入本地磁盘"
+                                   Style="{StaticResource PageSubtitleStyle}" />
 
-                        <TextBlock Text="同步" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
-                        <ui:Card Margin="0,0,0,20">
-                            <StackPanel Margin="16,8">
-                                <Grid Margin="0,10">
+                        <TextBlock Text="同步与提醒" Style="{StaticResource SectionHeaderStyle}" />
+                        <ui:Card Padding="0" Margin="0,0,0,18"
+         Background="#F7FFFFFF" BorderBrush="#0C000000"
+         HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                            <StackPanel>
+                                <Grid Margin="16,14">
                                     <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                        <TextBlock Text="同步新短信（不读历史，默认关闭）" FontSize="14" />
-                                        <TextBlock Text="正文默认隐藏，只在主动打开的列表里按需展开" FontSize="12" Opacity="0.62" Margin="0,3,0,0" />
+                                    <Border Grid.Column="0" Style="{StaticResource IconChipStyle}">
+                                        <TextBlock Text="&#xE8BD;" Style="{StaticResource IconGlyphStyle}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="同步新短信" Style="{StaticResource RowTitleStyle}"
+                                                       VerticalAlignment="Center" />
+                                            <Border Background="#10000000" CornerRadius="4" Padding="6,1"
+                                                    Margin="8,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock Text="默认关闭" FontSize="11" Foreground="#FF616161" />
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock Text="正文默认隐藏，仅在主动打开「近期短信」窗口时按需展开"
+                                                   Style="{StaticResource RowDescStyle}" />
                                     </StackPanel>
-                                    <ui:ToggleSwitch Grid.Column="1" x:Name="SmsSyncEnabledSwitch" VerticalAlignment="Center" Margin="16,0,0,0" />
+                                    <ui:ToggleSwitch Grid.Column="2" x:Name="SmsSyncEnabledSwitch"
+                                                     VerticalAlignment="Center" />
                                 </Grid>
-                                <Rectangle Height="1" Fill="#14000000" Margin="-16,8" />
-                                <Grid Margin="0,10">
+
+                                <Rectangle Style="{StaticResource CardDividerStyle}" />
+
+                                <Grid Margin="16,14">
                                     <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                        <TextBlock Text="用 Windows 通知提醒" FontSize="14" />
-                                        <TextBlock Text="系统不支持时自动回退到托盘气泡" FontSize="12" Opacity="0.62" Margin="0,3,0,0" />
+                                    <Border Grid.Column="0" Style="{StaticResource IconChipStyle}">
+                                        <TextBlock Text="&#xEA8F;" Style="{StaticResource IconGlyphStyle}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="Windows 系统通知提醒" Style="{StaticResource RowTitleStyle}" />
+                                        <TextBlock Text="收到符合过滤条件的新短信时弹出桌面通知，不支持时自动回退到托盘气泡"
+                                                   Style="{StaticResource RowDescStyle}" />
                                     </StackPanel>
-                                    <ui:ToggleSwitch Grid.Column="1" x:Name="SmsToastEnabledSwitch" VerticalAlignment="Center" Margin="16,0,0,0" />
+                                    <ui:ToggleSwitch Grid.Column="2" x:Name="SmsToastEnabledSwitch"
+                                                     VerticalAlignment="Center" />
                                 </Grid>
                             </StackPanel>
                         </ui:Card>
 
-                        <TextBlock Text="提醒过滤" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
-                        <ui:Card>
-                            <StackPanel Margin="16,14">
-                                <TextBlock Text="只提醒这些发件人（留空为全部，逗号或空格分隔关键字；列表始终保留所有短信）"
-                                           FontSize="12" Opacity="0.62" TextWrapping="Wrap" />
-                                <TextBox x:Name="SmsSenderFilterBox" MaxLength="200" Margin="0,10,0,0" />
+                        <TextBlock Text="提醒过滤" Style="{StaticResource SectionHeaderStyle}" />
+                        <ui:Card Padding="0" Margin="0,0,0,18"
+         Background="#F7FFFFFF" BorderBrush="#0C000000"
+         HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                            <StackPanel>
+                                <Grid Margin="16,14,16,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Style="{StaticResource IconChipStyle}">
+                                        <TextBlock Text="&#xE71C;" Style="{StaticResource IconGlyphStyle}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="发件人关键字白名单" Style="{StaticResource RowTitleStyle}" />
+                                        <TextBlock Text="只对匹配关键字的发件人弹出提醒；留空为提醒全部新短信"
+                                                   Style="{StaticResource RowDescStyle}" />
+                                    </StackPanel>
+                                </Grid>
+                                <Rectangle Style="{StaticResource CardDividerStyle}" />
+                                <StackPanel Margin="16,14,16,14">
+                                    <ui:TextBox x:Name="SmsSenderFilterBox" MaxLength="200"
+                                                PlaceholderText="输入号码或名称关键字，用逗号或空格分隔（如：10086, 10099, 银行）"
+                                                VerticalContentAlignment="Center" />
+                                    <TextBlock Text="未命中关键字的短信仅静音通知，仍会保留在近期短信列表中。"
+                                               FontSize="11.5" Foreground="#FF737373" Margin="2,8,0,0"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
                             </StackPanel>
                         </ui:Card>
                     </StackPanel>
 
+                    <!-- Page 4: 关于 -->
                     <StackPanel x:Name="Page4" Visibility="Collapsed">
-                        <TextBlock Text="关于" FontSize="26" FontWeight="SemiBold" />
-                        <TextBlock Text="ADB Device Vitals" FontSize="12" Opacity="0.65" Margin="0,4,0,20" />
-                        <ui:Card>
-                            <StackPanel Margin="16,14">
-                                <Grid>
+                        <TextBlock Text="关于" Style="{StaticResource PageTitleStyle}" />
+                        <TextBlock Text="版本信息、隐私说明与本地配置日志目录"
+                                   Style="{StaticResource PageSubtitleStyle}" />
+
+                        <ui:Card Padding="0" Margin="0,0,0,18"
+         Background="#F7FFFFFF" BorderBrush="#0C000000"
+         HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                            <StackPanel>
+                                <Grid Margin="16,16">
                                     <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                        <TextBlock x:Name="AboutVersionText" Text="当前版本 —" FontSize="14" />
-                                        <TextBlock Text="检查 GitHub 上的最新发布版本" FontSize="12" Opacity="0.62" Margin="0,3,0,0" />
+                                    <Border Grid.Column="0" Width="44" Height="44" CornerRadius="10"
+                                            Background="#0A000000" BorderBrush="#0F000000" BorderThickness="1"
+                                            Margin="0,0,14,0" VerticalAlignment="Center">
+                                        <Image Source="pack://application:,,,/Resources/AdbDeviceVitals.ico"
+                                               Width="28" Height="28"
+                                               RenderOptions.BitmapScalingMode="HighQuality" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                        <TextBlock Text="ADB Device Vitals" FontSize="15.5" FontWeight="SemiBold"
+                                                   Foreground="#FF1A1A1A" />
+                                        <TextBlock x:Name="AboutVersionText" Text="当前版本 —" FontSize="12"
+                                                   Foreground="#FF666666" Margin="0,2,0,0" />
                                     </StackPanel>
-                                    <Button Grid.Column="1" x:Name="CheckUpdatesButton" Content="检查更新" Padding="16,7" Click="CheckUpdatesButton_Click" />
+                                    <ui:Button Grid.Column="2" x:Name="CheckUpdatesButton" Content="检查更新"
+                                               Appearance="Secondary" Padding="16,7" VerticalAlignment="Center"
+                                               Click="CheckUpdatesButton_Click" />
                                 </Grid>
-                                <TextBlock Text="通过本机 ADB 读取手机状态，不上传任何数据。" FontSize="12" Opacity="0.62" Margin="0,10,0,0" TextWrapping="Wrap" />
-                                <TextBlock x:Name="AboutConfigPathText" Text="" FontSize="12" Opacity="0.62" Margin="0,8,0,0" TextWrapping="Wrap" />
-                                <TextBlock Text="日志与 CSV 位于 %LOCALAPPDATA%\AdbDeviceVitals\logs" FontSize="12" Opacity="0.62" Margin="0,8,0,0" TextWrapping="Wrap" />
+
+                                <Rectangle Style="{StaticResource CardDividerStyle}" />
+
+                                <Grid Margin="16,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="&#xE72E;" FontFamily="Segoe MDL2 Assets"
+                                               FontSize="14" Foreground="#FF16A34A" Margin="4,1,10,0"
+                                               VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" FontSize="12" Foreground="#FF555555"
+                                               TextWrapping="Wrap" VerticalAlignment="Center"
+                                               Text="所有手机状态均通过本机 ADB 直连读取，运营商登录态采用 Windows DPAPI 本机加密保存，不上传任何数据。" />
+                                </Grid>
+                            </StackPanel>
+                        </ui:Card>
+
+                        <TextBlock Text="数据存储" Style="{StaticResource SectionHeaderStyle}" />
+                        <ui:Card Padding="0" Margin="0,0,0,18"
+         Background="#F7FFFFFF" BorderBrush="#0C000000"
+         HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                            <StackPanel>
+                                <Grid Margin="16,14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Style="{StaticResource IconChipStyle}">
+                                        <TextBlock Text="&#xE713;" Style="{StaticResource IconGlyphStyle}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                        <TextBlock Text="配置文件" Style="{StaticResource RowTitleStyle}" />
+                                        <TextBlock x:Name="AboutConfigPathText" Text=""
+                                                   Style="{StaticResource RowDescStyle}" />
+                                    </StackPanel>
+                                    <ui:Button Grid.Column="2" Content="打开位置" Appearance="Secondary"
+                                               Padding="12,5" VerticalAlignment="Center"
+                                               Click="OpenConfigFolderButton_Click" />
+                                </Grid>
+
+                                <Rectangle Style="{StaticResource CardDividerStyle}" />
+
+                                <Grid Margin="16,14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Style="{StaticResource IconChipStyle}">
+                                        <TextBlock Text="&#xE8B7;" Style="{StaticResource IconGlyphStyle}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                        <TextBlock Text="运行日志与历史 CSV" Style="{StaticResource RowTitleStyle}" />
+                                        <TextBlock x:Name="AboutLogPathText" Text=""
+                                                   Style="{StaticResource RowDescStyle}" />
+                                    </StackPanel>
+                                    <ui:Button Grid.Column="2" Content="打开目录" Appearance="Secondary"
+                                               Padding="12,5" VerticalAlignment="Center"
+                                               Click="OpenLogsFolderButton_Click" />
+                                </Grid>
                             </StackPanel>
                         </ui:Card>
                     </StackPanel>
                 </Grid>
             </ScrollViewer>
 
-            <Grid x:Name="AnomalyPage" Grid.Column="1" Margin="26,16,26,24" Visibility="Collapsed">
+            <!-- Page 5: 异常日志（独立 Grid 启用虚拟化滚动） -->
+            <Grid x:Name="AnomalyPage" Grid.Column="1" Margin="28,16,28,24" MaxWidth="760" Visibility="Collapsed">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <TextBlock Text="异常日志" FontSize="26" FontWeight="SemiBold"/>
-                <TextBlock Grid.Row="1" Text="最近 72 小时 · 按发现时间倒序" FontSize="12" Opacity="0.65" Margin="0,4,0,16"/>
-                <ListBox x:Name="AnomalyList" Grid.Row="2" HorizontalContentAlignment="Stretch"
-                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                         VirtualizingPanel.VirtualizationMode="Recycling" BorderThickness="0" Background="Transparent">
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <Grid Margin="4,6">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
-                                </Grid.RowDefinitions>
-                                <TextBlock Text="{Binding Kind}" FontWeight="SemiBold" FontSize="14"/>
-                                <TextBlock Grid.Column="1" Text="{Binding LocalTime}" Opacity="0.65" FontSize="12"/>
-                                <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Device}" Opacity="0.7" FontSize="12" Margin="0,2,0,0"/>
-                                <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Text="{Binding Detail}" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                            </Grid>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
-                <TextBlock Grid.Row="2" Text="最近 72 小时没有异常记录。" Margin="4,12" VerticalAlignment="Top" Opacity="0.7">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding HasItems, ElementName=AnomalyList}" Value="True">
-                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
+
+                <Grid Grid.Row="0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="异常日志" Style="{StaticResource PageTitleStyle}"
+                               VerticalAlignment="Center" />
+                    <Border x:Name="AnomalyCountBadge" Grid.Column="1" CornerRadius="10" Padding="10,4"
+                            Margin="12,0,8,0" Background="#0D000000" VerticalAlignment="Center">
+                        <TextBlock x:Name="AnomalyCountText" Text="0 条记录" FontSize="11.5"
+                                   FontWeight="SemiBold" Foreground="#FF616161" />
+                    </Border>
+                    <ui:Button Grid.Column="2" Content="打开日志目录" Appearance="Secondary"
+                               Padding="12,5" VerticalAlignment="Center"
+                               Click="OpenLogsFolderButton_Click" />
+                </Grid>
+
+                <TextBlock Grid.Row="1" Text="最近 72 小时内的连接中断、弱信号与过热事件 · 按发现时间倒序保留"
+                           Style="{StaticResource PageSubtitleStyle}" />
+
+                <Grid Grid.Row="2">
+                    <!-- 保持 AnomalyList 始终可见，避免空列表状态被隐藏（兼容渲染冒烟断言）。 -->
+                    <ListBox x:Name="AnomalyList" HorizontalContentAlignment="Stretch"
+                             ItemContainerStyle="{StaticResource FlatListItemStyle}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             VirtualizingPanel.VirtualizationMode="Recycling"
+                             BorderThickness="0" Background="Transparent" Padding="0,0,4,0">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Border CornerRadius="8" Background="#EAFFFFFF" BorderBrush="#0D000000"
+                                        BorderThickness="1" ClipToBounds="True">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="3" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Rectangle x:Name="SeverityStripe" Grid.Column="0" Fill="#FFD97706" />
+                                        <Grid Grid.Column="1" Margin="12,10,14,10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border x:Name="KindIconBg" Grid.Column="0" Width="32" Height="32"
+                                                    CornerRadius="8" Background="#14D97706" Margin="0,0,12,0"
+                                                    VerticalAlignment="Top">
+                                                <TextBlock x:Name="KindIcon" Text="&#xE7BA;"
+                                                           FontFamily="Segoe MDL2 Assets" FontSize="14"
+                                                           Foreground="#FFD97706"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Kind, Mode=OneWay}"
+                                                                   FontWeight="SemiBold" FontSize="13.5"
+                                                                   Foreground="#FF1A1A1A" VerticalAlignment="Center" />
+                                                        <Border Background="#0D000000" CornerRadius="4" Padding="6,1"
+                                                                Margin="8,0,0,0" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding Device, Mode=OneWay}"
+                                                                       FontSize="11.5" Foreground="#FF555555" />
+                                                        </Border>
+                                                    </WrapPanel>
+                                                    <TextBlock Grid.Column="1" Text="{Binding LocalTime, Mode=OneWay}"
+                                                               FontSize="11.5" Foreground="#FF737373"
+                                                               Margin="10,0,0,0" VerticalAlignment="Center" />
+                                                </Grid>
+                                                <TextBlock x:Name="DetailText" Text="{Binding Detail, Mode=OneWay}"
+                                                           FontSize="12" Foreground="#FF555555" Margin="0,5,0,0"
+                                                           TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Grid>
+                                </Border>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding Detail, Mode=OneWay}" Value="">
+                                        <Setter TargetName="DetailText" Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Kind, Mode=OneWay}" Value="电池温度过高">
+                                        <Setter TargetName="SeverityStripe" Property="Fill" Value="#FFDC2626" />
+                                        <Setter TargetName="KindIconBg" Property="Background" Value="#14DC2626" />
+                                        <Setter TargetName="KindIcon" Property="Foreground" Value="#FFDC2626" />
+                                        <Setter TargetName="KindIcon" Property="Text" Value="&#xE9CA;" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Kind, Mode=OneWay}" Value="系统热限制">
+                                        <Setter TargetName="SeverityStripe" Property="Fill" Value="#FFDC2626" />
+                                        <Setter TargetName="KindIconBg" Property="Background" Value="#14DC2626" />
+                                        <Setter TargetName="KindIcon" Property="Foreground" Value="#FFDC2626" />
+                                        <Setter TargetName="KindIcon" Property="Text" Value="&#xE9CA;" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Kind, Mode=OneWay}" Value="设备连接异常">
+                                        <Setter TargetName="SeverityStripe" Property="Fill" Value="#FFEA580C" />
+                                        <Setter TargetName="KindIconBg" Property="Background" Value="#14EA580C" />
+                                        <Setter TargetName="KindIcon" Property="Foreground" Value="#FFEA580C" />
+                                        <Setter TargetName="KindIcon" Property="Text" Value="&#xE8CD;" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Kind, Mode=OneWay}" Value="采集失败">
+                                        <Setter TargetName="SeverityStripe" Property="Fill" Value="#FFEA580C" />
+                                        <Setter TargetName="KindIconBg" Property="Background" Value="#14EA580C" />
+                                        <Setter TargetName="KindIcon" Property="Foreground" Value="#FFEA580C" />
+                                        <Setter TargetName="KindIcon" Property="Text" Value="&#xE783;" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <Border IsHitTestVisible="False" VerticalAlignment="Top"
+                            CornerRadius="8" Background="#D8FFFFFF" BorderBrush="#0D000000" BorderThickness="1"
+                            Padding="24,36">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasItems, ElementName=AnomalyList}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <StackPanel HorizontalAlignment="Center">
+                            <Border Width="44" Height="44" CornerRadius="22" Background="#1616A34A"
+                                    HorizontalAlignment="Center" Margin="0,0,0,12">
+                                <TextBlock Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="20"
+                                           Foreground="#FF16A34A"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock Text="最近 72 小时运行平稳" FontSize="14.5" FontWeight="SemiBold"
+                                       Foreground="#FF1F2937" HorizontalAlignment="Center" />
+                            <TextBlock Text="未记录到设备断连、采集失败、弱信号或电池过热事件"
+                                       FontSize="12" Foreground="#FF6B7280" Margin="0,4,0,0"
+                                       TextWrapping="Wrap" TextAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
             </Grid>
         </Grid>
 
-        <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="#14000000">
+        <!-- 底部全局操作栏 -->
+        <Border Grid.Row="2" Background="#66FFFFFF" BorderThickness="0,1,0,0" BorderBrush="#0D000000">
             <Grid Margin="24,12">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Button Grid.Column="0" x:Name="ClearAdbButton" Content="恢复自动查找" Padding="14,7" Click="ClearAdbButton_Click" />
-                <Button Grid.Column="2" x:Name="CancelButton" Content="取消" Padding="18,7" Margin="0,0,10,0" Click="CancelButton_Click" />
-                <ui:Button Grid.Column="3" x:Name="SaveButton" Content="保存" Appearance="Primary" Padding="18,7" Click="SaveButton_Click" />
+                <TextBlock Grid.Column="0" Text="修改将在点击「保存」后立即生效" FontSize="12"
+                           Foreground="#FF6E6E6E" VerticalAlignment="Center" />
+                <ui:Button Grid.Column="1" x:Name="CancelButton" Content="取消" Appearance="Secondary"
+                           MinWidth="88" Padding="18,7" Margin="0,0,10,0" Click="CancelButton_Click" />
+                <ui:Button Grid.Column="2" x:Name="SaveButton" Content="保存" Appearance="Primary"
+                           MinWidth="96" Padding="20,7" Click="SaveButton_Click" />
             </Grid>
         </Border>
     </Grid>

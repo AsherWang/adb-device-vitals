@@ -3,13 +3,34 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
         Title="ADB Device Vitals"
-        Width="960" Height="456"
-        MinWidth="820" MinHeight="430"
+        Width="960" Height="480"
+        MinWidth="840" MinHeight="456"
         WindowStartupLocation="CenterScreen"
         ExtendsContentIntoTitleBar="True"
         WindowBackdropType="Mica"
-        FontFamily="Segoe UI" FontSize="13"
+        FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="13"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
         FocusVisualStyle="{x:Null}">
+    <Window.Resources>
+        <Style x:Key="CardInfoButtonStyle" TargetType="Border">
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="VerticalAlignment" Value="Top" />
+            <Setter Property="Margin" Value="0,10,10,0" />
+            <Setter Property="Visibility" Value="Hidden" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#10000000" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+
     <!-- 按 Alt 时不画系统默认的黑色焦点虚线框，避免在标题栏下方露出一条「黑条」。 -->
     <Grid FocusVisualStyle="{x:Null}">
         <Grid.RowDefinitions>
@@ -20,93 +41,155 @@
         <ui:TitleBar Grid.Row="0" Title="ADB Device Vitals" FocusVisualStyle="{x:Null}" />
 
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" FocusVisualStyle="{x:Null}">
-            <StackPanel Margin="28,6,28,12" FocusVisualStyle="{x:Null}">
-                <Grid Margin="0,0,0,6">
+            <StackPanel Margin="26,8,26,20" FocusVisualStyle="{x:Null}">
+                <!-- 顶部标题栏 -->
+                <Grid Margin="0,0,0,16" FocusVisualStyle="{x:Null}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="设备状态" FontSize="26" FontWeight="SemiBold"
-                               VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="2" x:Name="ConnectionStatus" Text="正在连接…"
-                               VerticalAlignment="Center" Margin="0,0,16,0"
-                               FontSize="13" MouseLeftButtonUp="ConnectionStatus_Click" />
-                    <ui:Button Grid.Column="3" x:Name="SettingsButton" Content="设置"
-                               Appearance="Secondary" Padding="18,7" Click="SettingsButton_Click" />
+
+                    <TextBlock Grid.Column="0" Text="设备状态" FontSize="24" FontWeight="SemiBold"
+                               Foreground="#FF1A1A1A" VerticalAlignment="Center" />
+
+                    <StackPanel Grid.Column="2" x:Name="ConnectionStatusHost" Orientation="Horizontal"
+                                Background="Transparent" Margin="0,0,16,0" VerticalAlignment="Center"
+                                FocusVisualStyle="{x:Null}"
+                                MouseLeftButtonUp="ConnectionStatus_Click">
+                        <Ellipse x:Name="ConnectionStatusDot" Width="7" Height="7"
+                                 Fill="#FF8A8A8A" Margin="0,0,7,0" VerticalAlignment="Center" />
+                        <TextBlock x:Name="ConnectionStatus" Text="正在连接…"
+                                   FontSize="12.5" FontWeight="Medium" Foreground="#FF555555"
+                                   VerticalAlignment="Center" MaxWidth="360"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+
+                    <ui:Button Grid.Column="3" x:Name="RefreshNowButton" Appearance="Secondary"
+                               Padding="10,7" Margin="0,0,8,0" ToolTip="立即刷新设备状态"
+                               VerticalAlignment="Center" FocusVisualStyle="{x:Null}"
+                               Click="RefreshNowButton_Click">
+                        <TextBlock Text="&#xE72C;" FontFamily="Segoe MDL2 Assets" FontSize="13.5"
+                                   VerticalAlignment="Center" />
+                    </ui:Button>
+
+                    <ui:Button Grid.Column="4" x:Name="SettingsButton" Appearance="Secondary"
+                               Padding="14,7" VerticalAlignment="Center" FocusVisualStyle="{x:Null}"
+                               Click="SettingsButton_Click">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="13.5"
+                                       Margin="0,0,6,0" VerticalAlignment="Center" />
+                            <TextBlock Text="设置" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </ui:Button>
                 </Grid>
 
-                <!-- UniformGrid 等分三格；每张卡片再显式 Stretch，避免控件默认对齐让内容少的卡片收缩。
-                     MinHeight=132 固定首行卡片高度，不受卡片内容多少影响；读数块由 Center 自动保持垂直居中。 -->
-                <UniformGrid Columns="3" Rows="1">
-                    <!-- 当前设备与运营商、信号和上下行速率。 -->
-                    <ui:Card x:Name="NetworkCard" Margin="5" Padding="0" MinHeight="132"
+                <!-- 上半区：三张等宽实时状态指标卡 -->
+                <Grid FocusVisualStyle="{x:Null}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- 卡片 1：蜂窝网络与速率 -->
+                    <ui:Card Grid.Column="0" x:Name="NetworkCard"
+                             Padding="0" MinHeight="138"
+                             Background="#F7FFFFFF" BorderBrush="#0C000000"
                              HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                              HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                             FocusVisualStyle="{x:Null}"
                              MouseEnter="NetworkCard_MouseEnter" MouseLeave="NetworkCard_MouseLeave">
-                        <Grid>
+                        <Grid FocusVisualStyle="{x:Null}">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
-                            <TextBlock x:Name="NetworkDeviceHeader" Text="等待设备" FontSize="12" Opacity="0.62"
-                                       Margin="10,10,36,0" VerticalAlignment="Top" TextTrimming="CharacterEllipsis" />
-                            <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                                    <Border x:Name="SignalBar1" Width="7" Height="6" CornerRadius="1" Margin="0,0,3,0"
-                                            VerticalAlignment="Bottom" Background="#FFD2D2D2" />
-                                    <Border x:Name="SignalBar2" Width="7" Height="9" CornerRadius="1" Margin="0,0,3,0"
-                                            VerticalAlignment="Bottom" Background="#FFD2D2D2" />
-                                    <Border x:Name="SignalBar3" Width="7" Height="12" CornerRadius="1" Margin="0,0,3,0"
-                                            VerticalAlignment="Bottom" Background="#FFD2D2D2" />
-                                    <Border x:Name="SignalBar4" Width="7" Height="15" CornerRadius="1" Margin="0,0,3,0"
-                                            VerticalAlignment="Bottom" Background="#FFD2D2D2" />
-                                    <Border x:Name="SignalBar5" Width="7" Height="18" CornerRadius="1"
-                                            VerticalAlignment="Bottom" Background="#FFD2D2D2" />
+
+                            <Grid Grid.Row="0" Margin="16,13,38,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" x:Name="NetworkDeviceHeader" Text="等待设备"
+                                           FontSize="12" Foreground="#FF6E6E6E"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Column="1" x:Name="NetworkGenText" Text=""
+                                           FontSize="11.5" Foreground="#FF8A8A8A"
+                                           Margin="8,0,0,0" VerticalAlignment="Center"
+                                           Visibility="Collapsed" />
+                            </Grid>
+
+                            <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        Margin="12,4,12,14">
+                                <StackPanel x:Name="SignalBarsPanel" Orientation="Horizontal"
+                                            HorizontalAlignment="Center" Background="Transparent"
+                                            ToolTip="等待连接">
+                                    <Border x:Name="SignalBar1" Width="7" Height="7" CornerRadius="2"
+                                            Margin="0,0,4,0" VerticalAlignment="Bottom" Background="#FFD8D8D8" />
+                                    <Border x:Name="SignalBar2" Width="7" Height="11" CornerRadius="2"
+                                            Margin="0,0,4,0" VerticalAlignment="Bottom" Background="#FFD8D8D8" />
+                                    <Border x:Name="SignalBar3" Width="7" Height="15" CornerRadius="2"
+                                            Margin="0,0,4,0" VerticalAlignment="Bottom" Background="#FFD8D8D8" />
+                                    <Border x:Name="SignalBar4" Width="7" Height="19" CornerRadius="2"
+                                            Margin="0,0,4,0" VerticalAlignment="Bottom" Background="#FFD8D8D8" />
+                                    <Border x:Name="SignalBar5" Width="7" Height="23" CornerRadius="2"
+                                            VerticalAlignment="Bottom" Background="#FFD8D8D8" />
                                 </StackPanel>
-                                <!-- 上下行速率从原「网速」卡搬来，小一号与信号结论区分主次。 -->
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
-                                    <TextBlock x:Name="CardTrafficValue" Text="↓ —" FontSize="13"
-                                               HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock x:Name="CardTrafficDetail" Text="↑ —" FontSize="13" Opacity="0.72"
-                                               HorizontalAlignment="Center" Margin="14,0,0,0"
+
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center"
+                                            Margin="0,12,0,0">
+                                    <TextBlock x:Name="CardTrafficValue" Text="↓ —" FontSize="13.5"
+                                               FontWeight="Medium" Foreground="#FF222222"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="CardTrafficDetail" Text="↑ —" FontSize="13.5"
+                                               Foreground="#FF737373" Margin="16,0,0,0"
                                                TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                             </StackPanel>
-                            <Border x:Name="NetworkInfoButton" Width="20" Height="20"
-                                    CornerRadius="10" BorderThickness="1" BorderBrush="#FF8A8A8A"
-                                    Background="Transparent" Cursor="Hand"
-                                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0"
-                                    Visibility="Hidden" MouseLeftButtonUp="NetworkInfo_Click" ToolTip="查看详细参数">
-                                <TextBlock Text="i" FontSize="12" FontWeight="SemiBold" FontFamily="Segoe UI"
-                                           Opacity="0.8" HorizontalAlignment="Center" VerticalAlignment="Center" />
+
+                            <Border x:Name="NetworkInfoButton" Style="{StaticResource CardInfoButtonStyle}"
+                                    MouseLeftButtonUp="NetworkInfo_Click" ToolTip="查看详细参数">
+                                <TextBlock Text="&#xE946;" FontFamily="Segoe MDL2 Assets" FontSize="13.5"
+                                           Foreground="#FF6E6E6E"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
                         </Grid>
                     </ui:Card>
 
-                    <!-- 第二张卡：中国广电套餐余量。点卡片查询 / 刷新（无登录态会弹 WebView 人工登录），
-                         ⓘ 打开每个流量包的明细弹窗；读数由 BroadnetSessionService 的接口优先 + DOM 兜底得到。 -->
-                    <ui:Card x:Name="BroadnetCard" Margin="5" Padding="0" MinHeight="132"
+                    <!-- 卡片 2：剩余流量与话费 -->
+                    <ui:Card Grid.Column="2" x:Name="BroadnetCard"
+                             Padding="0" MinHeight="138"
+                             Background="#F7FFFFFF" BorderBrush="#0C000000"
                              HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                              HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                             FocusVisualStyle="{x:Null}"
                              Cursor="Hand" MouseLeftButtonUp="BroadnetCard_Click"
                              MouseEnter="BroadnetCard_MouseEnter" MouseLeave="BroadnetCard_MouseLeave">
-                        <Grid>
+                        <Grid FocusVisualStyle="{x:Null}">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
-                            <TextBlock Text="剩余流量" FontSize="12" Opacity="0.62" VerticalAlignment="Top"
-                                       Margin="10,10,36,0" />
-                            <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <TextBlock x:Name="BroadnetRemainValue" Text="暂无余量数据" FontSize="23" FontWeight="SemiBold"
+
+                            <TextBlock Grid.Row="0" Text="剩余流量" FontSize="12" Foreground="#FF6E6E6E"
+                                       Margin="16,13,38,0" VerticalAlignment="Center" />
+
+                            <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        Margin="12,4,12,14">
+                                <TextBlock x:Name="BroadnetRemainValue" Text="暂无余量数据"
+                                           FontSize="18.5" FontWeight="SemiBold" Foreground="#FF444444"
                                            HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                <TextBlock x:Name="BroadnetBalanceValue" Text="点击查看详情" FontSize="13" Opacity="0.72"
-                                           HorizontalAlignment="Center" Margin="0,4,0,0"
+                                <TextBlock x:Name="BroadnetBalanceValue" Text="点击查看详情"
+                                           FontSize="13" Foreground="#FF666666"
+                                           HorizontalAlignment="Center" Margin="0,5,0,0"
                                            TextTrimming="CharacterEllipsis" />
-                                <TextBlock x:Name="BroadnetUsedValue" Text="" FontSize="12" Opacity="0.62"
-                                           HorizontalAlignment="Center" Margin="0,3,0,0"
+                                <TextBlock x:Name="BroadnetUsedValue" Text="" FontSize="12"
+                                           Foreground="#FF808080" HorizontalAlignment="Center" Margin="0,2,0,0"
                                            TextTrimming="CharacterEllipsis">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
@@ -119,82 +202,136 @@
                                     </TextBlock.Style>
                                 </TextBlock>
                             </StackPanel>
-                            <Border x:Name="BroadnetInfoButton" Width="20" Height="20"
-                                    CornerRadius="10" BorderThickness="1" BorderBrush="#FF8A8A8A"
-                                    Background="Transparent" Cursor="Hand"
-                                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0"
-                                    Visibility="Hidden" MouseLeftButtonUp="BroadnetInfo_Click" ToolTip="查看套餐明细">
-                                <TextBlock Text="i" FontSize="12" FontWeight="SemiBold" FontFamily="Segoe UI"
-                                           Opacity="0.8" HorizontalAlignment="Center" VerticalAlignment="Center" />
+
+                            <Border x:Name="BroadnetInfoButton" Style="{StaticResource CardInfoButtonStyle}"
+                                    MouseLeftButtonUp="BroadnetInfo_Click" ToolTip="查看套餐明细">
+                                <TextBlock Text="&#xE946;" FontFamily="Segoe MDL2 Assets" FontSize="13.5"
+                                           Foreground="#FF6E6E6E"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
                         </Grid>
                     </ui:Card>
 
-                    <!-- 和前两张卡片同构：标题贴左上角、电量与温度居中、其余细节收进 hover 出现的 ⓘ 弹窗。 -->
-                    <ui:Card x:Name="BatteryCard" Margin="5" Padding="0" MinHeight="132"
+                    <!-- 卡片 3：电池与温度 -->
+                    <ui:Card Grid.Column="4" x:Name="BatteryCard"
+                             Padding="0" MinHeight="138"
+                             Background="#F7FFFFFF" BorderBrush="#0C000000"
                              HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                              HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                             FocusVisualStyle="{x:Null}"
                              MouseEnter="BatteryCard_MouseEnter" MouseLeave="BatteryCard_MouseLeave">
-                        <Grid>
-                            <StackPanel Margin="10" HorizontalAlignment="Stretch" VerticalAlignment="Top">
-                                <TextBlock Text="电池" FontSize="12" Opacity="0.62" />
-                            </StackPanel>
-                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <TextBlock x:Name="CardBatteryValue" Text="—" FontSize="23" FontWeight="SemiBold"
+                        <Grid FocusVisualStyle="{x:Null}">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Text="电池" FontSize="12" Foreground="#FF6E6E6E"
+                                       Margin="16,13,38,0" VerticalAlignment="Center" />
+
+                            <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        Margin="12,4,12,14">
+                                <TextBlock x:Name="CardBatteryValue" Text="—" FontSize="24"
+                                           FontWeight="SemiBold" Foreground="#FF1A1A1A"
                                            HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                <!-- 温度是这块状态里唯一需要常驻的第二读数，样式与「网速」卡片的 ↑ 行一致。 -->
-                                <TextBlock x:Name="CardTemperatureValue" Text="—" FontSize="23" FontWeight="SemiBold"
-                                           Opacity="0.72" HorizontalAlignment="Center" Margin="0,3,0,0"
+                                <TextBlock x:Name="CardTemperatureValue" Text="—" FontSize="15"
+                                           FontWeight="Medium" Foreground="#FF666666"
+                                           HorizontalAlignment="Center" Margin="0,5,0,0"
                                            TextTrimming="CharacterEllipsis" />
                             </StackPanel>
-                            <Border x:Name="BatteryInfoButton" Width="20" Height="20"
-                                    CornerRadius="10" BorderThickness="1" BorderBrush="#FF8A8A8A"
-                                    Background="Transparent" Cursor="Hand"
-                                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0"
-                                    Visibility="Hidden" MouseLeftButtonUp="BatteryInfo_Click" ToolTip="查看电池详情">
-                                <TextBlock Text="i" FontSize="12" FontWeight="SemiBold" FontFamily="Segoe UI"
-                                           Opacity="0.8" HorizontalAlignment="Center" VerticalAlignment="Center" />
+
+                            <Border x:Name="BatteryInfoButton" Style="{StaticResource CardInfoButtonStyle}"
+                                    MouseLeftButtonUp="BatteryInfo_Click" ToolTip="查看电池详情">
+                                <TextBlock Text="&#xE946;" FontFamily="Segoe MDL2 Assets" FontSize="13.5"
+                                           Foreground="#FF6E6E6E"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
                         </Grid>
                     </ui:Card>
-                </UniformGrid>
+                </Grid>
 
-                <ui:Card Margin="5,6,5,0">
-                    <Grid Margin="16,5">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="电脑热点" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1" x:Name="PcHotspotStateText" Text="—" FontSize="14"
-                                   FontWeight="SemiBold" Margin="18,0,0,0" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="2" x:Name="PcHotspotDetailText" Text="读取中…" FontSize="12"
-                                   Opacity="0.62" Margin="14,0,0,0" VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis" />
-                        <!-- 开关与它控制的电脑热点状态放在同一行，主面板卡片只保留数据。 -->
-                        <ui:ToggleSwitch Grid.Column="3" x:Name="PcHotspotSwitch" Content="开启热点"
-                                         IsEnabled="False" Click="PcHotspotSwitch_Click"
-                                         Margin="12,0,0,0" VerticalAlignment="Center"
-                                         ToolTip="开关 Windows 移动热点（电脑侧）；左侧显示当前状态" />
-                    </Grid>
-                </ui:Card>
+                <!-- 下半区：共享与消息合并分组卡 -->
+                <TextBlock Text="共享与消息" FontSize="13" FontWeight="SemiBold"
+                           Foreground="#FF4A4A4A" Margin="2,20,0,8" />
 
-                <ui:Card Margin="5,6,5,0">
-                    <Grid Margin="16,7">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="近期短信" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1" x:Name="SmsPreviewText" Text="监听中 · 本次运行期间暂无新短信"
-                                   FontSize="12" Opacity="0.7" Margin="18,0,10,0" VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis" />
-                        <ui:Button Grid.Column="2" x:Name="OpenSmsButton" Content="查看列表"
-                                   Appearance="Secondary" Padding="16,6" Click="OpenSmsButton_Click" />
-                    </Grid>
+                <ui:Card Padding="0"
+                         Background="#F7FFFFFF" BorderBrush="#0C000000"
+                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                         FocusVisualStyle="{x:Null}">
+                    <StackPanel FocusVisualStyle="{x:Null}">
+                        <!-- 行 1：电脑热点 -->
+                        <Grid Margin="18,13" FocusVisualStyle="{x:Null}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0" Width="32" Height="32" CornerRadius="7"
+                                    Background="#08000000" Margin="0,0,14,0" VerticalAlignment="Center">
+                                <TextBlock x:Name="PcHotspotIconGlyph" Text="&#xE704;"
+                                           FontFamily="Segoe MDL2 Assets" FontSize="15"
+                                           Foreground="#FF4A4A4A"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,14,0">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="电脑热点" FontSize="13.5" FontWeight="SemiBold"
+                                               Foreground="#FF1A1A1A" VerticalAlignment="Center" />
+                                    <TextBlock Text="  ·  " FontSize="13" Foreground="#FFAAAAAA"
+                                               VerticalAlignment="Center" />
+                                    <TextBlock x:Name="PcHotspotStateText" Text="—" FontSize="13"
+                                               FontWeight="Medium" Foreground="#FF555555"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock x:Name="PcHotspotDetailText" Text="读取中…" FontSize="12"
+                                           Foreground="#FF6E6E6E" Margin="0,2,0,0"
+                                           TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+
+                            <ui:ToggleSwitch Grid.Column="2" x:Name="PcHotspotSwitch" Content="开启热点"
+                                             IsEnabled="False" FocusVisualStyle="{x:Null}"
+                                             Click="PcHotspotSwitch_Click" VerticalAlignment="Center"
+                                             ToolTip="开关 Windows 移动热点（电脑侧）；左侧显示当前状态" />
+                        </Grid>
+
+                        <Rectangle Height="1" Fill="#0D000000" />
+
+                        <!-- 行 2：近期短信 -->
+                        <Grid Margin="18,13" FocusVisualStyle="{x:Null}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0" Width="32" Height="32" CornerRadius="7"
+                                    Background="#08000000" Margin="0,0,14,0" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE8BD;" FontFamily="Segoe MDL2 Assets" FontSize="15"
+                                           Foreground="#FF4A4A4A"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,14,0">
+                                <TextBlock Text="近期短信" FontSize="13.5" FontWeight="SemiBold"
+                                           Foreground="#FF1A1A1A" VerticalAlignment="Center" />
+                                <TextBlock x:Name="SmsPreviewText" Text="监听中 · 本次运行期间暂无新短信"
+                                           FontSize="12" Foreground="#FF6E6E6E" Margin="0,2,0,0"
+                                           TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+
+                            <ui:Button Grid.Column="2" x:Name="CopySmsCodeButton" Content="复制验证码"
+                                       Appearance="Primary" Padding="13,6" Margin="0,0,8,0"
+                                       Visibility="Collapsed" FocusVisualStyle="{x:Null}"
+                                       VerticalAlignment="Center" Click="CopySmsCodeButton_Click" />
+
+                            <ui:Button Grid.Column="3" x:Name="OpenSmsButton" Content="查看列表"
+                                       Appearance="Secondary" Padding="15,6" VerticalAlignment="Center"
+                                       FocusVisualStyle="{x:Null}" Click="OpenSmsButton_Click" />
+                        </Grid>
+                    </StackPanel>
                 </ui:Card>
             </StackPanel>
         </ScrollViewer>

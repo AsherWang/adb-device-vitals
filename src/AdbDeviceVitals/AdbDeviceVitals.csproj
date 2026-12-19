@@ -18,6 +18,9 @@
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   </PropertyGroup>
   <ItemGroup>
+    <Resource Include="Resources\AdbDeviceVitals.ico" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="WPF-UI" Version="4.3.0" />
     <!-- 中国广电网上营业厅登录页。版本对齐本机 Evergreen Runtime 的 Chromium 主版本。 -->
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4129.50" />

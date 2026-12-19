@@ -28,11 +28,28 @@ namespace AdbDeviceVitals
     public partial class MainWindow
     {
         private static readonly Brush Muted = MakeBrush(0x6E, 0x6E, 0x6E);
-        private static readonly Brush Normal = MakeBrush(0x1B, 0x1B, 0x1B);
-        private static readonly Brush Green = MakeBrush(0x0F, 0x7B, 0x0F);
-        private static readonly Brush Orange = MakeBrush(0xB0, 0x6A, 0x00);
+        private static readonly Brush Normal = MakeBrush(0x1A, 0x1A, 0x1A);
+        private static readonly Brush Green = MakeBrush(0x15, 0x80, 0x3D);
+        private static readonly Brush Orange = MakeBrush(0xB4, 0x53, 0x09);
         private static readonly Brush Red = MakeBrush(0xC4, 0x2B, 0x1C);
-        private static readonly Brush BarOff = MakeBrush(0xD2, 0xD2, 0xD2);
+        private static readonly Brush BarOff = MakeBrush(0xD8, 0xD8, 0xD8);
+
+        private static readonly Brush StatusNeutralDot = MakeBrush(0x8A, 0x8A, 0x8A);
+        private static readonly Brush StatusNeutralFg = MakeBrush(0x55, 0x55, 0x55);
+        private static readonly Brush StatusOnlineDot = MakeBrush(0x16, 0xA3, 0x4A);
+        private static readonly Brush StatusWarnDot = MakeBrush(0xD9, 0x77, 0x06);
+        private static readonly Brush StatusErrorDot = MakeBrush(0xDC, 0x26, 0x26);
+        private static readonly Brush TempNormalFg = MakeBrush(0x66, 0x66, 0x66);
+        private static readonly Brush IconChipNeutralFg = MakeBrush(0x4A, 0x4A, 0x4A);
+        private static readonly Brush IconChipActiveFg = MakeBrush(0x00, 0x67, 0xC0);
+
+        private enum StatusKind
+        {
+            Connecting,
+            Online,
+            Warning,
+            Error
+        }
 
         private readonly Dictionary<string, CardLabels> _cards = new Dictionary<string, CardLabels>();
         private readonly AdbClient _adb = new AdbClient();
@@ -110,11 +127,7 @@ namespace AdbDeviceVitals
                 ApplyPcHotspotSnapshot,
                 msg => ShowPcHotspotStatus(msg, Orange),
                 () => PcHotspotSwitch.IsEnabled = false,
-                () =>
-                {
-                    ConnectionStatus.Text = "● 手机在线 · USB 共享已开启 · 电脑无互联网";
-                    ConnectionStatus.Foreground = Orange;
-                });
+                () => SetConnectionStatus("手机在线 · USB 共享已开启 · 电脑无互联网", StatusKind.Warning));
             _monitor = new DeviceMonitor(_adb, _quota, _carrierDetector, _sharing.InternetWatchdog);
             _smsService = new SmsInboxService(_adb);
             _broadnet.Initialize(AppSettings.ConfigDirectory, CarrierMapping.CodeName(TrafficCarrier.Broadnet));
@@ -462,10 +475,8 @@ namespace AdbDeviceVitals
             catch (Exception ex)
             {
                 _anomalies.PollFailed(ex.Message, DateTimeOffset.UtcNow);
-                ConnectionStatus.Text = "采集失败";
-                ConnectionStatus.Foreground = Red;
                 // 底部状态行已移除；采集异常保留在顶部状态的悬停提示里，方便排障。
-                ConnectionStatus.ToolTip = ex.Message;
+                SetConnectionStatus("采集失败", StatusKind.Error, ex.Message);
             }
             finally { _polling = false; }
         }
@@ -475,16 +486,24 @@ namespace AdbDeviceVitals
             _lastSnapshot = s;
             _needsDeviceChoice = s.NeedsDeviceSelection;
             _deviceConnected = s.Connected;
-            ConnectionStatus.Cursor = _needsDeviceChoice ? Cursors.Hand : Cursors.Arrow;
+            Cursor statusCursor = _needsDeviceChoice ? Cursors.Hand : Cursors.Arrow;
+            ConnectionStatus.Cursor = statusCursor;
+            ConnectionStatusHost.Cursor = statusCursor;
             UpdateNetworkDeviceHeader(s);
             if (!s.Connected)
             {
                 ApplyBroadnetDisconnected();
-                ConnectionStatus.Text = s.NeedsDeviceSelection
+                string offlineText = s.NeedsDeviceSelection
                     ? (s.PreferredSerialMissing ? "预设设备未连接 · 点此重新选择" : "检测到多台设备 · 点此指定")
-                    : s.Error;
-                ConnectionStatus.Foreground = Orange;
+                    : (string.IsNullOrWhiteSpace(s.Error) ? "设备未连接" : s.Error);
+                SetConnectionStatus(offlineText, StatusKind.Warning);
                 ApplySignal(GradeSignal(s));
+                NetworkGenText.Text = string.Empty;
+                NetworkGenText.Visibility = Visibility.Collapsed;
+                CardBatteryValue.Text = "—";
+                CardTemperatureValue.Text = "—";
+                ApplyBatteryTemperatureStyle(s);
+                SetCard("traffic", "↓ —", "↑ —");
                 UpdateTrayTooltip();
                 PushDetails();
                 return;
@@ -492,17 +511,22 @@ namespace AdbDeviceVitals
 
             bool paused = (AppSettings.AutoEnableUsbTethering || AppSettings.AutoRecoverUsbTethering)
                 && _quota.IsLow(s.DeviceSerial);
-            ConnectionStatus.Text = paused ? "● 余量低 · 自动共享暂停" : "● 设备在线";
-            ConnectionStatus.Foreground = paused ? Orange : Green;
-            if (!paused && _sharing.HasConfirmedInternetFault(s))
-            {
-                ConnectionStatus.Text = "● 手机在线 · USB 共享已开启 · 电脑无互联网";
-                ConnectionStatus.Foreground = Orange;
-            }
+            if (paused)
+                SetConnectionStatus("余量低 · 自动共享暂停", StatusKind.Warning);
+            else if (_sharing.HasConfirmedInternetFault(s))
+                SetConnectionStatus("手机在线 · USB 共享已开启 · 电脑无互联网", StatusKind.Warning);
+            else
+                SetConnectionStatus("设备在线", StatusKind.Online);
+
             ApplySignal(GradeSignal(s));
+            string genBadge = FormatNetworkBadge(s.NetworkType);
+            NetworkGenText.Text = genBadge;
+            NetworkGenText.Visibility = genBadge.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
             // 电池卡片常驻电量与温度两个结论；供电、电压、热状态、健康度、学习容量在 ⓘ 打开的电池详情弹窗。
             CardBatteryValue.Text = s.BatteryLevel.HasValue ? s.BatteryLevel.Value + "%" : "—";
             CardTemperatureValue.Text = BatteryFormat.Temperature(s.BatteryTemperatureC);
+            ApplyBatteryTemperatureStyle(s);
             // 上下行速率并入「蜂窝网络」卡片；共享明细收进该卡右上角 ⓘ 打开的网络详情弹窗。
             // 界面按字节速率显示（KB/s、MB/s）；采集与 CSV 日志仍是 Mbps。
             SetCard("traffic", "↓ " + FormatSpeed(s.DownloadMbps), "↑ " + FormatSpeed(s.UploadMbps));
@@ -605,12 +629,14 @@ namespace AdbDeviceVitals
         {
             if (!AppSettings.SmsSyncEnabled)
             {
+                CopySmsCodeButton.Visibility = Visibility.Collapsed;
                 SetSmsPreview("短信同步已关闭（可在设置中开启）", Muted);
                 return;
             }
             string error = _smsService.LastError;
             if (error.Length > 0)
             {
+                CopySmsCodeButton.Visibility = Visibility.Collapsed;
                 SetSmsPreview(error, Orange);
                 return;
             }
@@ -618,11 +644,23 @@ namespace AdbDeviceVitals
             SmsMessage[] messages = _smsService.Snapshot();
             if (messages.Length == 0)
             {
+                CopySmsCodeButton.Visibility = Visibility.Collapsed;
                 SetSmsPreview(_smsService.IsListening
                     ? "监听中 · 本次运行期间暂无新短信"
                     : "正在建立监听基线…", Muted);
                 return;
             }
+
+            bool hasCopyableCode = false;
+            for (int i = messages.Length - 1; i >= 0; i--)
+            {
+                if (SmsCodeExtractor.Extract(messages[i].Body).Length > 0)
+                {
+                    hasCopyableCode = true;
+                    break;
+                }
+            }
+            CopySmsCodeButton.Visibility = hasCopyableCode ? Visibility.Visible : Visibility.Collapsed;
 
             SmsMessage latest = messages[messages.Length - 1];
             string time = latest.ReceivedAt == DateTime.MinValue
@@ -947,6 +985,9 @@ namespace AdbDeviceVitals
         private void ApplyBroadnetCard(string remain, string balance)
         {
             BroadnetRemainValue.Text = remain;
+            bool hasNumericReading = !string.IsNullOrEmpty(remain) && char.IsDigit(remain[0]);
+            BroadnetRemainValue.FontSize = hasNumericReading ? 24 : 18.5;
+            BroadnetRemainValue.Foreground = hasNumericReading ? Normal : StatusNeutralFg;
             BroadnetBalanceValue.Text = balance;
         }
 
@@ -1196,6 +1237,61 @@ namespace AdbDeviceVitals
             };
             for (int i = 0; i < bars.Length; i++)
                 bars[i].Background = i < verdict.Bars ? verdict.Brush : BarOff;
+            SignalBarsPanel.ToolTip = verdict.Title;
+        }
+
+        private void SetConnectionStatus(string text, StatusKind kind, string tooltip = null)
+        {
+            ConnectionStatus.Text = text ?? string.Empty;
+            ConnectionStatusHost.ToolTip = tooltip;
+            ConnectionStatus.ToolTip = tooltip;
+            switch (kind)
+            {
+                case StatusKind.Online:
+                    ConnectionStatusDot.Fill = StatusOnlineDot;
+                    ConnectionStatus.Foreground = Green;
+                    break;
+                case StatusKind.Warning:
+                    ConnectionStatusDot.Fill = StatusWarnDot;
+                    ConnectionStatus.Foreground = Orange;
+                    break;
+                case StatusKind.Error:
+                    ConnectionStatusDot.Fill = StatusErrorDot;
+                    ConnectionStatus.Foreground = Red;
+                    break;
+                default:
+                    ConnectionStatusDot.Fill = StatusNeutralDot;
+                    ConnectionStatus.Foreground = StatusNeutralFg;
+                    break;
+            }
+        }
+
+        private void ApplyBatteryTemperatureStyle(DeviceSnapshot snapshot)
+        {
+            if (snapshot == null || !snapshot.Connected || !snapshot.BatteryTemperatureC.HasValue)
+            {
+                CardTemperatureValue.Foreground = TempNormalFg;
+                return;
+            }
+            if (snapshot.BatteryHot)
+                CardTemperatureValue.Foreground = Red;
+            else if (snapshot.BatteryTemperatureC.Value >= 40.0 || snapshot.ThermallyLimited)
+                CardTemperatureValue.Foreground = Orange;
+            else
+                CardTemperatureValue.Foreground = TempNormalFg;
+        }
+
+        private static string FormatNetworkBadge(string networkType)
+        {
+            string value = (networkType ?? string.Empty).Trim();
+            if (value.Length == 0 || string.Equals(value, "UNKNOWN", StringComparison.OrdinalIgnoreCase))
+                return string.Empty;
+            string upper = value.ToUpperInvariant();
+            if (upper == "NR_SA") return "5G SA";
+            if (upper == "NR_NSA") return "5G NSA";
+            if (upper.StartsWith("NR", StringComparison.Ordinal)) return "5G";
+            if (upper.StartsWith("LTE", StringComparison.Ordinal)) return "4G";
+            return value;
         }
 
         /// <summary>
@@ -1246,6 +1342,7 @@ namespace AdbDeviceVitals
             {
                 PcHotspotStateText.Text = "不可用";
                 PcHotspotStateText.Foreground = Orange;
+                PcHotspotIconGlyph.Foreground = IconChipNeutralFg;
                 SetPcHotspotDetail(snapshot.Error, Muted);
                 SyncPcHotspotSwitch(false, false);
                 return;
@@ -1256,21 +1353,25 @@ namespace AdbDeviceVitals
             {
                 PcHotspotStateText.Text = snapshot.CorrectUpstream ? "已开启" : "核对上游中";
                 PcHotspotStateText.Foreground = snapshot.CorrectUpstream ? Green : Orange;
+                PcHotspotIconGlyph.Foreground = snapshot.CorrectUpstream ? IconChipActiveFg : IconChipNeutralFg;
             }
             else if (snapshot.State == PcHotspotState.Off)
             {
                 PcHotspotStateText.Text = "未开启";
-                PcHotspotStateText.Foreground = Normal;
+                PcHotspotStateText.Foreground = StatusNeutralFg;
+                PcHotspotIconGlyph.Foreground = IconChipNeutralFg;
             }
             else if (snapshot.State == PcHotspotState.Transitioning)
             {
                 PcHotspotStateText.Text = "切换中";
                 PcHotspotStateText.Foreground = Orange;
+                PcHotspotIconGlyph.Foreground = IconChipNeutralFg;
             }
             else
             {
                 PcHotspotStateText.Text = "状态未知";
                 PcHotspotStateText.Foreground = Muted;
+                PcHotspotIconGlyph.Foreground = IconChipNeutralFg;
             }
 
             List<string> parts = new List<string>();
@@ -1303,6 +1404,25 @@ namespace AdbDeviceVitals
         private async void PcHotspotSwitch_Click(object sender, RoutedEventArgs e)
         {
             await _sharing.TogglePcHotspotFromUiAsync(PcHotspotSwitch.IsChecked == true, _hasPolled);
+        }
+
+        private async void RefreshNowButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_polling) return;
+            RefreshNowButton.IsEnabled = false;
+            try
+            {
+                await RefreshSnapshot(true);
+            }
+            finally
+            {
+                RefreshNowButton.IsEnabled = true;
+            }
+        }
+
+        private void CopySmsCodeButton_Click(object sender, RoutedEventArgs e)
+        {
+            CopyLatestSmsCode();
         }
 
         private async void SettingsButton_Click(object sender, RoutedEventArgs e)
@@ -1425,7 +1545,12 @@ namespace AdbDeviceVitals
 
         private static Brush MakeBrush(byte r, byte g, byte b)
         {
-            SolidColorBrush brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+            return MakeBrush(0xFF, r, g, b);
+        }
+
+        private static Brush MakeBrush(byte a, byte r, byte g, byte b)
+        {
+            SolidColorBrush brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
             brush.Freeze();
             return brush;
         }
