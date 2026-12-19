@@ -21,6 +21,7 @@ namespace AdbDeviceVitals.Services
         private DateTime _lastThermalUpdate = DateTime.MinValue;
         private DateTime _lastCapacityUpdate = DateTime.MinValue;
         private DateTime _lastTrafficSample = DateTime.MinValue;
+        private string _lastTrafficInterface = string.Empty;
         private long? _lastRx;
         private long? _lastTx;
 
@@ -95,6 +96,7 @@ namespace AdbDeviceVitals.Services
                 snapshot.DeviceModel = device.Model;
                 _lastRx = null;
                 _lastTx = null;
+                _lastTrafficInterface = string.Empty;
                 _lastTrafficSample = DateTime.MinValue;
                 forceFull = true;
             }
@@ -222,13 +224,22 @@ namespace AdbDeviceVitals.Services
 
             IDictionary<string, InterfaceCounters> counters = AdbParsers.ParseNetworkStats(netdev.Output);
             InterfaceCounters active = null;
-            if (!string.IsNullOrEmpty(snapshot.UpstreamInterface)) counters.TryGetValue(snapshot.UpstreamInterface, out active);
+            string activeName = string.Empty;
+            if (!string.IsNullOrEmpty(snapshot.UpstreamInterface) && counters.TryGetValue(snapshot.UpstreamInterface, out active))
+                activeName = snapshot.UpstreamInterface;
             if (active == null)
-                active = counters.Where(delegate(KeyValuePair<string, InterfaceCounters> pair) { return pair.Key.StartsWith("rmnet_data", StringComparison.OrdinalIgnoreCase); })
+            {
+                KeyValuePair<string, InterfaceCounters> picked = counters
+                    .Where(delegate(KeyValuePair<string, InterfaceCounters> pair) { return pair.Key.StartsWith("rmnet_data", StringComparison.OrdinalIgnoreCase); })
                     .OrderByDescending(delegate(KeyValuePair<string, InterfaceCounters> pair) { return pair.Value.ReceiveBytes + pair.Value.TransmitBytes; })
-                    .Select(delegate(KeyValuePair<string, InterfaceCounters> pair) { return pair.Value; })
                     .FirstOrDefault();
-            if (active != null) UpdateTraffic(snapshot, active);
+                if (picked.Value != null)
+                {
+                    activeName = picked.Key;
+                    active = picked.Value;
+                }
+            }
+            if (active != null) SampleTraffic(snapshot, activeName, active, DateTime.Now);
         }
 
         private static void Merge(DeviceSnapshot target, PollParts parts)
@@ -273,10 +284,12 @@ namespace AdbDeviceVitals.Services
             if (parts.Thermal != null) target.ThermalStatus = parts.Thermal.ThermalStatus;
         }
 
-        private void UpdateTraffic(DeviceSnapshot snapshot, InterfaceCounters current)
+        internal void SampleTraffic(DeviceSnapshot snapshot, string interfaceName, InterfaceCounters current, DateTime now)
         {
-            DateTime now = DateTime.Now;
-            if (_lastRx.HasValue && _lastTx.HasValue && _lastTrafficSample != DateTime.MinValue)
+            string normalized = interfaceName ?? string.Empty;
+            bool sameInterface = _lastTrafficInterface.Length > 0
+                && string.Equals(_lastTrafficInterface, normalized, StringComparison.OrdinalIgnoreCase);
+            if (sameInterface && _lastRx.HasValue && _lastTx.HasValue && _lastTrafficSample != DateTime.MinValue)
             {
                 double seconds = (now - _lastTrafficSample).TotalSeconds;
                 if (seconds > 0)
@@ -287,8 +300,15 @@ namespace AdbDeviceVitals.Services
                     snapshot.UploadMbps = txDelta * 8.0 / seconds / 1000000.0;
                 }
             }
+            else
+            {
+                // 首次采样或蜂窝上游网卡切换（如 rmnet_data1 -> rmnet_data2）：仅建立基线，避免跨网卡相减产生假峰值。
+                snapshot.DownloadMbps = 0;
+                snapshot.UploadMbps = 0;
+            }
             snapshot.CellularRxBytes = current.ReceiveBytes;
             snapshot.CellularTxBytes = current.TransmitBytes;
+            _lastTrafficInterface = normalized;
             _lastRx = current.ReceiveBytes;
             _lastTx = current.TransmitBytes;
             _lastTrafficSample = now;

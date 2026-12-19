@@ -340,24 +340,5 @@ namespace AdbDeviceVitals
             brush.Freeze();
             return brush;
         }
-
-        private sealed class DeviceChoice
-        {
-            public DeviceChoice(string serial, string text, bool missing)
-            {
-                Serial = serial ?? string.Empty;
-                Text = text ?? string.Empty;
-                Missing = missing;
-            }
-
-            public string Serial { get; private set; }
-            public string Text { get; private set; }
-            public bool Missing { get; private set; }
-
-            public override string ToString()
-            {
-                return Text;
-            }
-        }
     }
 }

@@ -1,5 +1,7 @@
 using System;
+using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -43,6 +45,9 @@ namespace AdbDeviceVitals
             _exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset,
                 @"Local\AdbDeviceVitals.Exit." + Environment.ProcessId);
             AppSettings.Initialize();
+            DispatcherUnhandledException += OnDispatcherUnhandledException;
+            AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
+            TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
             UsbMetering = new UsbMeteredConnections();
             // Toast 的 AppUserModelID 必须在建窗口之前设置。
             WindowsToastService.PrepareAppId();
@@ -97,6 +102,9 @@ namespace AdbDeviceVitals
 
         protected override void OnExit(ExitEventArgs e)
         {
+            DispatcherUnhandledException -= OnDispatcherUnhandledException;
+            AppDomain.CurrentDomain.UnhandledException -= OnDomainUnhandledException;
+            TaskScheduler.UnobservedTaskException -= OnUnobservedTaskException;
             if (_activationTimer != null) _activationTimer.Stop();
             if (_mainWindow != null) _mainWindow.Shutdown();
             UsbMetering?.Dispose();
@@ -108,6 +116,38 @@ namespace AdbDeviceVitals
                 _mutex.Dispose();
             }
             base.OnExit(e);
+        }
+
+        private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+        {
+            RecordCrash("Dispatcher", e.Exception);
+            _mainWindow?.DisposeTraySafe();
+        }
+
+        private void OnDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
+        {
+            Exception ex = e.ExceptionObject as Exception;
+            RecordCrash("AppDomain", ex, ex == null ? Convert.ToString(e.ExceptionObject) : null);
+            if (e.IsTerminating) _mainWindow?.DisposeTraySafe();
+        }
+
+        private void OnUnobservedTaskException(object sender, UnobservedTaskExceptionEventArgs e)
+        {
+            RecordCrash("UnobservedTask", e.Exception);
+            e.SetObserved();
+        }
+
+        private static void RecordCrash(string source, Exception ex, string rawText = null)
+        {
+            try
+            {
+                string path = Path.Combine(AppSettings.ConfigDirectory, "crash.log");
+                string detail = ex != null ? ex.ToString() : (rawText ?? "unknown");
+                RotatingFileLog.AppendLine(
+                    path,
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " [" + source + "] " + detail);
+            }
+            catch { }
         }
 
         /// <summary>

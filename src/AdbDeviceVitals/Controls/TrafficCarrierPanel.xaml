@@ -41,6 +41,28 @@
                 </Grid>
             </ui:Card>
 
+            <ui:Card x:Name="PackagesCard" Visibility="Collapsed" Margin="0,0,0,8" Padding="14,10">
+                <StackPanel>
+                    <TextBlock Text="套餐明细" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,6" />
+                    <ItemsControl x:Name="PackagesList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="{Binding Name, Mode=OneWay}" FontSize="12"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Detail, Mode=OneWay}" FontSize="12"
+                                               Opacity="0.78" Margin="12,0,0,0" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </ui:Card>
+
             <ui:Card Margin="0,0,0,8" Padding="14,10">
                 <StackPanel>
                     <DockPanel Margin="0,0,0,8">

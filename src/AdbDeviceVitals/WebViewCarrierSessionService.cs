@@ -18,6 +18,21 @@ namespace AdbDeviceVitals
     /// </summary>
     internal abstract class WebViewCarrierSessionService : ICarrierTrafficService
     {
+        // 读完余量且窗口处于隐藏状态时，冻结页面定时器与后台网络请求，避免站点异常重试消耗流量或触发风控。
+        // 不改变 URL 与 Origin，完整保留 sessionStorage / localStorage / Cookie；下次导航会重建全新全局上下文。
+        private const string ParkPageScript = @"(function(){
+  try { window.stop(); } catch(e) {}
+  try {
+    var max = setTimeout(function(){}, 0);
+    for (var id = 1; id <= max; id++) { clearTimeout(id); clearInterval(id); }
+  } catch(e) {}
+  try {
+    XMLHttpRequest.prototype.send = function(){};
+    if (window.fetch) window.fetch = function(){ return new Promise(function(){}); };
+  } catch(e) {}
+  return 1;
+})()";
+
         protected readonly object Gate = new object();
         protected readonly DispatcherTimer PollTimer;
         private readonly SemaphoreSlim _trafficGate = new SemaphoreSlim(1, 1);
@@ -112,10 +127,18 @@ namespace AdbDeviceVitals
             if (Window == null)
             {
                 Window = CreateLoginWindow();
-                // 只把「可见」的主窗口设为 Owner。程序常驻托盘时 MainWindow 是 Hide
-                // 状态，把隐藏窗口设为 Owner 会让登录窗口一 Show 就跟着不可见。
+                // 始终允许任务栏切换；主窗口隐藏于托盘时居中屏幕显示，避免退回左上角层叠且找不到窗口。
+                Window.ShowInTaskbar = true;
                 Window owner = Application.Current != null ? Application.Current.MainWindow : null;
-                if (owner != null && owner.IsVisible) Window.Owner = owner;
+                if (owner != null && owner.IsVisible && owner.WindowState != WindowState.Minimized)
+                {
+                    Window.Owner = owner;
+                    Window.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+                }
+                else
+                {
+                    Window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+                }
                 SetStatus("正在初始化浏览器…");
                 Window.Show();
                 Window.Activate();
@@ -171,6 +194,13 @@ namespace AdbDeviceVitals
             }
         }
 
+        protected async Task ParkHiddenPageAsync()
+        {
+            if (Window == null || Window.IsVisible || Window.BrowserView.CoreWebView2 == null) return;
+            try { await Window.EvaluateAsync(ParkPageScript); }
+            catch { }
+        }
+
         public async Task<bool> EnsureLoggedInSerializedAsync()
         {
             await _trafficGate.WaitAsync();
@@ -183,10 +213,17 @@ namespace AdbDeviceVitals
             await _trafficGate.WaitAsync();
             try
             {
-                if (IsLoggedIn) return RecordQuery(await RefreshCoreAsync());
+                if (IsLoggedIn)
+                {
+                    BroadnetTraffic refreshed = RecordQuery(await RefreshCoreAsync());
+                    await ParkHiddenPageAsync();
+                    return refreshed;
+                }
                 LastAttemptExpired = false;
                 if (!await EnsureLoggedInAsync()) return null;
-                return RecordQuery(await ReadTrafficAsync());
+                BroadnetTraffic first = RecordQuery(await ReadTrafficAsync());
+                await ParkHiddenPageAsync();
+                return first;
             }
             finally { _trafficGate.Release(); }
         }
@@ -199,7 +236,12 @@ namespace AdbDeviceVitals
                 return null;
             }
             await _trafficGate.WaitAsync();
-            try { return RecordQuery(await RefreshCoreAsync()); }
+            try
+            {
+                BroadnetTraffic result = RecordQuery(await RefreshCoreAsync());
+                await ParkHiddenPageAsync();
+                return result;
+            }
             finally { _trafficGate.Release(); }
         }
 

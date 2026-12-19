@@ -309,12 +309,58 @@ namespace AdbDeviceVitals
             }
             _broadnet.Shutdown();
             _telecom.Shutdown();
-            if (_tray != null)
+            DisposeTraySafe();
+        }
+
+        /// <summary>幂等隐藏并释放托盘图标；退出流程和全局未捕获异常路径共用，避免残留僵尸图标。</summary>
+        internal void DisposeTraySafe()
+        {
+            WF.NotifyIcon tray = _tray;
+            _tray = null;
+            if (tray == null) return;
+            try { tray.Visible = false; } catch { }
+            try { tray.Dispose(); } catch { }
+        }
+
+        private void UpdateTrayTooltip()
+        {
+            WF.NotifyIcon tray = _tray;
+            if (tray == null) return;
+            string remain = _lastBroadnetTraffic != null ? BroadnetRemainSummary(_lastBroadnetTraffic) : string.Empty;
+            string status = ConnectionStatus != null ? ConnectionStatus.Text : string.Empty;
+            try
             {
-                _tray.Visible = false;
-                _tray.Dispose();
-                _tray = null;
+                tray.Text = TrayTooltipFormatter.Format(_lastSnapshot, remain, status, 126);
             }
+            catch (ArgumentOutOfRangeException)
+            {
+                try { tray.Text = TrayTooltipFormatter.Format(_lastSnapshot, remain, status, 62); }
+                catch { }
+            }
+            catch { }
+        }
+
+        private void ConfigureChildWindow(Window child)
+        {
+            if (IsVisible && WindowState != WindowState.Minimized)
+            {
+                child.Owner = this;
+                child.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+                child.ShowInTaskbar = false;
+            }
+            else
+            {
+                child.Owner = null;
+                child.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+                child.ShowInTaskbar = true;
+            }
+        }
+
+        private static void ActivateExistingWindow(Window child)
+        {
+            if (child.WindowState == WindowState.Minimized)
+                child.WindowState = WindowState.Normal;
+            child.Activate();
         }
 
         private void OnClosing(object sender, CancelEventArgs e)
@@ -439,6 +485,7 @@ namespace AdbDeviceVitals
                     : s.Error;
                 ConnectionStatus.Foreground = Orange;
                 ApplySignal(GradeSignal(s));
+                UpdateTrayTooltip();
                 PushDetails();
                 return;
             }
@@ -459,6 +506,7 @@ namespace AdbDeviceVitals
             // 上下行速率并入「蜂窝网络」卡片；共享明细收进该卡右上角 ⓘ 打开的网络详情弹窗。
             // 界面按字节速率显示（KB/s、MB/s）；采集与 CSV 日志仍是 Mbps。
             SetCard("traffic", "↓ " + FormatSpeed(s.DownloadMbps), "↑ " + FormatSpeed(s.UploadMbps));
+            UpdateTrayTooltip();
             PushDetails();
         }
 
@@ -596,13 +644,13 @@ namespace AdbDeviceVitals
             if (_smsWindow != null)
             {
                 _smsWindow.Reload();
-                _smsWindow.Activate();
+                ActivateExistingWindow(_smsWindow);
                 return;
             }
             _smsWindow = new SmsWindow(
                 delegate { return _smsService.Snapshot(); },
                 delegate { _smsService.Clear(); RefreshSmsPreview(); });
-            if (IsVisible) _smsWindow.Owner = this;
+            ConfigureChildWindow(_smsWindow);
             _smsWindow.Closed += delegate { _smsWindow = null; };
             _smsWindow.Show();
         }
@@ -821,6 +869,7 @@ namespace AdbDeviceVitals
             ApplyBroadnetCard("未连接", "设备未连接 · 后台继续续期登录态");
             BroadnetUsedValue.Text = string.Empty;
             _lastBroadnetTraffic = null;
+            UpdateTrayTooltip();
         }
 
         /// <summary>登录态不可用时卡片回到初始提示，引导用户点击走人工登录。</summary>
@@ -833,6 +882,7 @@ namespace AdbDeviceVitals
             _trafficCoordinator.ClearCarrier(_currentCarrier);
             if (_broadnetTrafficWindow != null && _broadnetTrafficWindow.IsVisible)
                 ApplyTrafficWindow();
+            UpdateTrayTooltip();
         }
 
         /// <summary>把读到的套餐余量缓存到对应运营商，并写进主卡片、同步详情窗。</summary>
@@ -861,6 +911,7 @@ namespace AdbDeviceVitals
                 "话费 " + (string.IsNullOrEmpty(traffic.Balance) ? "—" : traffic.Balance + " 元"));
             BroadnetUsedValue.Text = string.IsNullOrEmpty(traffic.MonthlyUsed)
                 ? string.Empty : "本月已用 " + traffic.MonthlyUsed;
+            UpdateTrayTooltip();
         }
 
         /// <summary>
@@ -1058,7 +1109,7 @@ namespace AdbDeviceVitals
             if (_broadnetTrafficWindow != null && _broadnetTrafficWindow.IsVisible)
             {
                 _broadnetTrafficWindow.SelectCarrier(_currentCarrier);
-                _broadnetTrafficWindow.Activate();
+                ActivateExistingWindow(_broadnetTrafficWindow);
                 return;
             }
             _broadnetTrafficWindow = new BroadnetTrafficWindow(
@@ -1069,7 +1120,7 @@ namespace AdbDeviceVitals
                 CarrierMapping.DisplayName(TrafficCarrier.Broadnet),
                 CarrierMapping.DisplayName(TrafficCarrier.Telecom));
             _broadnetTrafficWindow.SelectCarrier(_currentCarrier);
-            if (IsVisible) _broadnetTrafficWindow.Owner = this;
+            ConfigureChildWindow(_broadnetTrafficWindow);
             _broadnetTrafficWindow.Closed += delegate { _broadnetTrafficWindow = null; };
             _broadnetTrafficWindow.Show();
             ApplyTrafficWindow();
@@ -1085,11 +1136,12 @@ namespace AdbDeviceVitals
         {
             if (_networkDetailsWindow != null && _networkDetailsWindow.IsVisible)
             {
-                _networkDetailsWindow.Activate();
+                ActivateExistingWindow(_networkDetailsWindow);
                 if (focusTethering) _networkDetailsWindow.FocusTethering();
                 return;
             }
-            _networkDetailsWindow = new NetworkDetailsWindow { Owner = this };
+            _networkDetailsWindow = new NetworkDetailsWindow();
+            ConfigureChildWindow(_networkDetailsWindow);
             _networkDetailsWindow.Closed += delegate { _networkDetailsWindow = null; };
             _networkDetailsWindow.Show();
             PushDetails();
@@ -1101,10 +1153,11 @@ namespace AdbDeviceVitals
         {
             if (_batteryDetailsWindow != null && _batteryDetailsWindow.IsVisible)
             {
-                _batteryDetailsWindow.Activate();
+                ActivateExistingWindow(_batteryDetailsWindow);
                 return;
             }
-            _batteryDetailsWindow = new BatteryDetailsWindow { Owner = this };
+            _batteryDetailsWindow = new BatteryDetailsWindow();
+            ConfigureChildWindow(_batteryDetailsWindow);
             _batteryDetailsWindow.Closed += delegate { _batteryDetailsWindow = null; };
             _batteryDetailsWindow.Show();
             PushDetails();
@@ -1274,7 +1327,7 @@ namespace AdbDeviceVitals
             bool recoverBefore = AppSettings.AutoRecoverUsbTethering;
             bool smsBefore = AppSettings.SmsSyncEnabled;
             SettingsWindow dialog = new SettingsWindow(_adb, delegate { return CheckForUpdates(true); }, _anomalies);
-            if (IsVisible) dialog.Owner = this;
+            ConfigureChildWindow(dialog);
             bool? saved = dialog.ShowDialog();
             if (saved != true || _exitingForUpdate) return;
             if (!smsBefore && AppSettings.SmsSyncEnabled) _smsService.ResetBaseline();

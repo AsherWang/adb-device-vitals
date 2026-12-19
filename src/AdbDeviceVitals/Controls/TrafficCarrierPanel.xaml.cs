@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Windows;
 using System.Windows.Controls;
 using AdbDeviceVitals.Services;
 
@@ -62,7 +64,39 @@ namespace AdbDeviceVitals.Controls
             UsedText.Text = traffic != null && traffic.Packages.Count > 0 && double.IsFinite(traffic.MonthlyUsedKb)
                 && traffic.MonthlyUsedKb >= 0 ? FormatG(BroadnetUsageStore.ToG(traffic.MonthlyUsedKb)) : "—";
             RemainingText.Text = traffic?.RemainingG is double remaining ? FormatG(remaining) : "—";
+            UpdatePackages(traffic);
             ApplyUsageCore(stats);
+        }
+
+        private void UpdatePackages(BroadnetTraffic traffic)
+        {
+            List<PackageRow> rows = new List<PackageRow>();
+            if (traffic?.Packages != null)
+            {
+                foreach (BroadnetPackage pkg in traffic.Packages)
+                {
+                    if (pkg == null || string.IsNullOrWhiteSpace(pkg.Name)) continue;
+                    string unit = string.IsNullOrWhiteSpace(pkg.Unit) ? "G" : pkg.Unit.Trim();
+                    string remainText = string.IsNullOrWhiteSpace(pkg.Remain)
+                        ? (double.IsFinite(pkg.RemainKb) && pkg.RemainKb >= 0 ? FormatG(BroadnetUsageStore.ToG(pkg.RemainKb)) : "—")
+                        : pkg.Remain.Trim() + " " + unit;
+                    string usedText = string.IsNullOrWhiteSpace(pkg.Used)
+                        ? (double.IsFinite(pkg.UsedKb) && pkg.UsedKb >= 0 ? FormatG(BroadnetUsageStore.ToG(pkg.UsedKb)) : "—")
+                        : pkg.Used.Trim() + " " + unit;
+                    string detail = "剩余 " + remainText + " · 已用 " + usedText;
+                    if (!string.IsNullOrWhiteSpace(pkg.Total))
+                        detail += " / 共 " + pkg.Total.Trim() + " " + unit;
+                    rows.Add(new PackageRow { Name = pkg.Name.Trim(), Detail = detail });
+                }
+            }
+            PackagesList.ItemsSource = rows;
+            PackagesCard.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private sealed class PackageRow
+        {
+            public string Name { get; set; }
+            public string Detail { get; set; }
         }
 
         internal void ApplyUsageCore(UsageStats stats)

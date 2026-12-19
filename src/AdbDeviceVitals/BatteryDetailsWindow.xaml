@@ -97,7 +97,7 @@
                 </ui:Card>
 
                 <TextBlock FontSize="11" Opacity="0.62" TextWrapping="Wrap"
-                           Text="电池温度达到 45 °C 或系统热状态进入「严重」以上时会在托盘提醒；温度与信号历史见主窗口曲线。" />
+                           Text="电池温度达到 45 °C 或系统热状态进入「严重」以上时会在托盘提醒，并记入设置页的「异常日志」。" />
             </StackPanel>
         </ScrollViewer>
 

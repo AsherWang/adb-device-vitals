@@ -40,6 +40,7 @@ internal static class ParserTests
         TelecomTrafficTests();
         BroadnetTrafficTests();
         ProtectedSnapshotStoreTests();
+        TrayTooltipTests();
         ProcessAndStreamTimeoutTests().GetAwaiter().GetResult();
         Console.WriteLine(_failed == 0 ? "All parser tests passed." : _failed + " parser test(s) failed.");
         return _failed == 0 ? 0 : 1;
@@ -259,6 +260,26 @@ internal static class ParserTests
         IDictionary<string, InterfaceCounters> values = AdbParsers.ParseNetworkStats("rmnet_data2: 295115263 149565 0 0 0 0 0 0 47949594 149720 0 0 0 0 0 0");
         Equal(295115263L, values["rmnet_data2"].ReceiveBytes, "rx bytes");
         Equal(47949594L, values["rmnet_data2"].TransmitBytes, "tx bytes");
+
+        // 回归：蜂窝上游网卡切换（如 rmnet_data1 -> rmnet_data2）时，不得跨网卡做字节相减产生假网速峰值。
+        DeviceMonitor monitor = new DeviceMonitor(null);
+        DateTime t0 = new DateTime(2026, 12, 19, 22, 0, 0);
+        DeviceSnapshot s = new DeviceSnapshot();
+        monitor.SampleTraffic(s, "rmnet_data1", new InterfaceCounters(1_000_000, 500_000), t0);
+        Near(0.0, s.DownloadMbps, "first sample download baseline is 0");
+        Near(0.0, s.UploadMbps, "first sample upload baseline is 0");
+
+        monitor.SampleTraffic(s, "rmnet_data1", new InterfaceCounters(2_250_000, 750_000), t0.AddSeconds(1));
+        Near(10.0, s.DownloadMbps, "same interface download Mbps");
+        Near(2.0, s.UploadMbps, "same interface upload Mbps");
+
+        monitor.SampleTraffic(s, "rmnet_data2", new InterfaceCounters(900_000_000, 300_000_000), t0.AddSeconds(2));
+        Near(0.0, s.DownloadMbps, "interface switch resets download spike to 0");
+        Near(0.0, s.UploadMbps, "interface switch resets upload spike to 0");
+
+        monitor.SampleTraffic(s, "rmnet_data2", new InterfaceCounters(901_250_000, 300_625_000), t0.AddSeconds(3));
+        Near(10.0, s.DownloadMbps, "new interface resumes normal download Mbps");
+        Near(5.0, s.UploadMbps, "new interface resumes normal upload Mbps");
     }
 
     private static void Updates()
@@ -1297,6 +1318,36 @@ internal static class ParserTests
         {
             try { Directory.Delete(dir, true); } catch { }
         }
+    }
+
+    private static void TrayTooltipTests()
+    {
+        DeviceSnapshot online = new DeviceSnapshot
+        {
+            Connected = true,
+            DeviceModel = "M2102K1AC",
+            NetworkType = "NR",
+            BatteryLevel = 92,
+            BatteryTemperatureC = 34.5,
+            DownloadMbps = 16.0,
+            UploadMbps = 2.0
+        };
+        string tip = TrayTooltipFormatter.Format(online, "120.5 G", "● 设备在线", 126);
+        Equal(true, tip.Contains("M2102K1AC · NR", StringComparison.Ordinal), "tray tip model and net");
+        Equal(true, tip.Contains("92% · 34.5°C · 余 120.5 G", StringComparison.Ordinal), "tray tip battery temp remain");
+        Equal(true, tip.Contains("↓ 1.91 MB/s", StringComparison.Ordinal) && tip.Contains("↑ 244.1 KB/s", StringComparison.Ordinal), "tray tip speeds");
+        Equal(true, tip.Length <= 126, "tray tip respects 126 limit");
+
+        string offline = TrayTooltipFormatter.Format(new DeviceSnapshot { Connected = false }, string.Empty, "预设设备未连接", 126);
+        Equal("ADB Device Vitals\n预设设备未连接", offline, "tray tip offline status");
+
+        online.DeviceModel = new string('X', 200);
+        string capped126 = TrayTooltipFormatter.Format(online, "120.5 G", "", 126);
+        string capped62 = TrayTooltipFormatter.Format(online, "120.5 G", "", 62);
+        Equal(126, capped126.Length, "tray tip capped at 126");
+        Equal(true, capped126.EndsWith("…", StringComparison.Ordinal), "tray tip ellipsis 126");
+        Equal(62, capped62.Length, "tray tip capped at 62");
+        Equal(true, capped62.EndsWith("…", StringComparison.Ordinal), "tray tip ellipsis 62");
     }
 
     private static async Task ProcessAndStreamTimeoutTests()
