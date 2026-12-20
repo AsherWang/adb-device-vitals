@@ -9,6 +9,7 @@
                 <ui:ThemesDictionary Theme="Light" />
                 <ui:ControlsDictionary />
             </ResourceDictionary.MergedDictionaries>
+            <SolidColorBrush x:Key="ApplicationBackgroundBrush" Color="#FFF3F3F3" />
         </ResourceDictionary>
     </Application.Resources>
 </Application>

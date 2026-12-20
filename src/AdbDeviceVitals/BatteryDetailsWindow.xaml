@@ -5,7 +5,7 @@
         Title="电池详情" Width="470" Height="450"
         MinWidth="420" MinHeight="420"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
-        ExtendsContentIntoTitleBar="True" WindowBackdropType="Mica"
+        ExtendsContentIntoTitleBar="True" WindowBackdropType="None" Background="#FFF3F3F3"
         FontFamily="Segoe UI" FontSize="13">
     <Window.Resources>
         <Style x:Key="LabelText" TargetType="TextBlock">

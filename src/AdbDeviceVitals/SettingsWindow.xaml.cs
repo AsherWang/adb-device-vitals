@@ -4,9 +4,11 @@ using System.Collections.Specialized;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using AdbDeviceVitals.Models;
 using AdbDeviceVitals.Services;
@@ -20,6 +22,16 @@ namespace AdbDeviceVitals
     /// </summary>
     public partial class SettingsWindow
     {
+        private const int GwlStyle = -16;
+        private const int WsMaximizeBox = 0x00010000;
+        private const int WsMinimizeBox = 0x00020000;
+
+        [DllImport("user32.dll")]
+        private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll")]
+        private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
         private static readonly Brush Warning = MakeBrush(0x92, 0x40, 0x0E);
         private static readonly Brush OnlineBrush = MakeBrush(0x16, 0xA3, 0x4A);
         private static readonly Brush OfflineBrush = MakeBrush(0x9C, 0xA3, 0xAF);
@@ -97,6 +109,20 @@ namespace AdbDeviceVitals
         internal SettingsWindow(AdbClient adb, Func<Task> checkForUpdates, AnomalyLog anomalies)
         {
             InitializeComponent();
+            SourceInitialized += delegate
+            {
+                IntPtr hwnd = new WindowInteropHelper(this).Handle;
+                if (hwnd != IntPtr.Zero)
+                {
+                    int style = GetWindowLong(hwnd, GwlStyle);
+                    SetWindowLong(hwnd, GwlStyle, style & ~(WsMinimizeBox | WsMaximizeBox));
+                }
+            };
+            StateChanged += delegate
+            {
+                if (WindowState != WindowState.Normal)
+                    WindowState = WindowState.Normal;
+            };
             _anomalies = anomalies;
             _logDirectory = new CsvLogger().LogDirectory;
             AnomalyList.ItemsSource = anomalies.Entries;

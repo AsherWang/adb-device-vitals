@@ -6,7 +6,7 @@
         Title="中国广电 · 网上营业厅登录" Width="1080" Height="760"
         MinWidth="900" MinHeight="620"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
-        ExtendsContentIntoTitleBar="True" WindowBackdropType="Mica"
+        ExtendsContentIntoTitleBar="True" WindowBackdropType="None" Background="#FFF3F3F3"
         FontFamily="Segoe UI" FontSize="13">
     <Grid>
         <Grid.RowDefinitions>

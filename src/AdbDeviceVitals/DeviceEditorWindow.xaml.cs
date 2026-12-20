@@ -100,6 +100,11 @@ namespace AdbDeviceVitals
                 DeviceBox.SelectionChanged += DeviceBox_SelectionChanged;
                 if (DeviceBox.Items.Count > 0) _ = ProbeAsync(false);
             }
+            StateChanged += delegate
+            {
+                if (WindowState != WindowState.Normal)
+                    WindowState = WindowState.Normal;
+            };
             Closed += delegate { _closed = true; _probeVersion++; };
         }
 

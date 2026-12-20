@@ -5,7 +5,7 @@
         Title="近期短信" Width="800" Height="540"
         MinWidth="680" MinHeight="420"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
-        ExtendsContentIntoTitleBar="True" WindowBackdropType="Mica"
+        ExtendsContentIntoTitleBar="True" WindowBackdropType="None" Background="#FFF3F3F3"
         FontFamily="Segoe UI" FontSize="13"
         Loaded="Window_Loaded">
     <Grid>

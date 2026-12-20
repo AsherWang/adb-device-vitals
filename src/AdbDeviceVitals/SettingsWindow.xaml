@@ -5,7 +5,7 @@
         Title="设置" Width="920" Height="660"
         MinWidth="780" MinHeight="560"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
-        ExtendsContentIntoTitleBar="True" WindowBackdropType="Mica"
+        ExtendsContentIntoTitleBar="True" WindowBackdropType="None" Background="#FFF3F3F3"
         FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="13"
         UseLayoutRounding="True" SnapsToDevicePixels="True"
         Loaded="Window_Loaded">
@@ -115,7 +115,7 @@
                                 <Setter TargetName="Root" Property="Background" Value="#0D000000" />
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Root" Property="Background" Value="#EAFFFFFF" />
+                                <Setter TargetName="Root" Property="Background" Value="#F7FFFFFF" />
                                 <Setter TargetName="Root" Property="BorderBrush" Value="#14000000" />
                                 <Setter TargetName="Indicator" Property="Visibility" Value="Visible" />
                                 <Setter TargetName="Glyph" Property="Foreground" Value="#FF0067C0" />
@@ -136,7 +136,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <ui:TitleBar Grid.Row="0" Title="设置" />
+        <ui:TitleBar Grid.Row="0" Title="设置" ShowMinimize="False" ShowMaximize="False" CanMaximize="False" />
 
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
@@ -145,7 +145,7 @@
             </Grid.ColumnDefinitions>
 
             <!-- 左侧导航栏 -->
-            <Border Grid.Column="0" Background="#06000000" BorderBrush="#0F000000"
+            <Border Grid.Column="0" Background="Transparent" BorderBrush="#0C000000"
                     BorderThickness="0,0,1,0" Padding="10,12,10,12">
                 <Grid>
                     <Grid.RowDefinitions>
@@ -827,7 +827,7 @@
         </Grid>
 
         <!-- 底部全局操作栏 -->
-        <Border Grid.Row="2" Background="#66FFFFFF" BorderThickness="0,1,0,0" BorderBrush="#0D000000">
+        <Border Grid.Row="2" Background="Transparent" BorderThickness="0,1,0,0" BorderBrush="#0D000000">
             <Grid Margin="24,12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />

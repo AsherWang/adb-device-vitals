@@ -6,7 +6,7 @@
         MinWidth="460" MinHeight="480"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         ResizeMode="NoResize"
-        ExtendsContentIntoTitleBar="True" WindowBackdropType="Mica"
+        ExtendsContentIntoTitleBar="True" WindowBackdropType="None" Background="#FFF3F3F3"
         FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="13"
         UseLayoutRounding="True" SnapsToDevicePixels="True">
     <Window.Resources>
@@ -43,7 +43,8 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <ui:TitleBar Grid.Row="0" x:Name="WindowTitle" Title="添加设备" />
+        <ui:TitleBar Grid.Row="0" x:Name="WindowTitle" Title="添加设备"
+                     ShowMinimize="False" ShowMaximize="False" CanMaximize="False" />
 
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
             <StackPanel Margin="20,10,20,14">
@@ -177,7 +178,7 @@
             </StackPanel>
         </ScrollViewer>
 
-        <Border Grid.Row="2" Background="#66FFFFFF" BorderThickness="0,1,0,0" BorderBrush="#0F000000">
+        <Border Grid.Row="2" Background="Transparent" BorderThickness="0,1,0,0" BorderBrush="#0F000000">
             <Grid Margin="20,12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
